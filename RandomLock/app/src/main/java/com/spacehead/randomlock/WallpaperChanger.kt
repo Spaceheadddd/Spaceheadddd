@@ -8,7 +8,6 @@ import android.graphics.Rect
 import android.net.Uri
 import android.os.PowerManager
 import android.util.Log
-import com.spacehead.randomlock.Store.lastIndex
 import java.security.SecureRandom
 
 /** Picks a truly random image (SecureRandom, no immediate repeat) and sets it as the lock wallpaper. */
@@ -16,10 +15,11 @@ object WallpaperChanger {
     private val rng = SecureRandom()
 
     fun shuffle(context: Context): Boolean {
-        val images = Store.images(context)
+        val images = Album.list(context)
         if (images.isEmpty()) return false
+        val last = Prefs.last(context)
         var idx = rng.nextInt(images.size)
-        if (images.size > 1 && idx == context.lastIndex) {
+        if (images.size > 1 && images[idx].lastPathSegment?.toLongOrNull() == last) {
             idx = (idx + 1 + rng.nextInt(images.size - 1)) % images.size
         }
         // Keep the CPU awake while decoding/setting: after screen-off, Samsung (and others)
@@ -28,13 +28,13 @@ object WallpaperChanger {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RandomLock:shuffle")
         wl.acquire(10_000)
         return try {
-            val bmp = decode(context, Uri.parse(images[idx])) ?: return false
+            val bmp = decode(context, images[idx]) ?: return false
             val wm = WallpaperManager.getInstance(context)
             // Give One UI an explicit centre crop matching the screen aspect, otherwise
             // Samsung's lockscreen may zoom/offset the image unpredictably.
             val id = wm.setBitmap(bmp, screenCrop(context, bmp), true, WallpaperManager.FLAG_LOCK)
             if (id == 0) Log.w("RandomLock", "System rejected lock wallpaper")
-            else context.lastIndex = idx
+            else Prefs.setLast(context, images[idx].lastPathSegment?.toLongOrNull() ?: -1)
             id != 0
         } catch (e: Exception) {
             Log.e("RandomLock", "Failed to set wallpaper", e)
@@ -68,7 +68,10 @@ object WallpaperChanger {
         cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         var sample = 1
         while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= target) sample *= 2
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.RGB_565 // half the memory, less work
+        }
         return cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
     }
 }
