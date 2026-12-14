@@ -26,6 +26,8 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest RandomLock.apk --title "RandomLock (latest build)" \
-            --notes "Tap RandomLock.apk below to download and install." \
-            --target "${{ github.sha }}" --prerelease
+          V=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          cp RandomLock.apk "RandomLock-v$V.apk"
+          gh release create latest RandomLock.apk "RandomLock-v$V.apk" --title "RandomLock v$V" \
+            --notes "Tap RandomLock.apk below to install. If Android says 'App not installed', uninstall the old RandomLock first." \
+            --target "${{ github.sha }}" --latest
