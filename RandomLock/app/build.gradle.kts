@@ -9,8 +9,8 @@ android {
         applicationId = "com.spacehead.randomlock"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 5
+        versionName = "2.1"
     }
     // Fixed signing key so new builds install as updates over old ones.
     signingConfigs {

@@ -27,7 +27,7 @@ class ShuffleService : Service() {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             if (i.action == Intent.ACTION_SCREEN_OFF) {
-                worker.execute { WallpaperChanger.shuffle(applicationContext) }
+                LockLayerActivity.show(applicationContext)
             }
         }
     }
@@ -43,7 +43,7 @@ class ShuffleService : Service() {
         )
         val n = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_lock)
-            .setContentTitle("Lockscreen rotation on")
+            .setContentTitle("RandomLock is on")
             .setContentText("Idle until the screen turns off · ~0% battery")
             .setShowWhen(false)
             .setContentIntent(tap)
