@@ -144,7 +144,8 @@ class MainActivity : BaseActivity() {
                 r.addView(cell, LinearLayout.LayoutParams(0, px(176), 1f).apply {
                     if (k > 0) marginStart = px(4); if (k < 2) marginEnd = px(4)
                 })
-                val u = chunk.getOrNull(k) ?: run { cell.visibility = View.INVISIBLE; continue }
+                val u = chunk.getOrNull(k)
+                if (u == null) { cell.visibility = View.INVISIBLE; continue }
                 cell.setOnClickListener { openPreview(u) }
                 io.execute { val b = thumb(u, 300, 450); runOnUiThread { cell.alpha = 0f; cell.setImageBitmap(b); cell.animate().alpha(1f).setDuration(200).start() } }
             }
