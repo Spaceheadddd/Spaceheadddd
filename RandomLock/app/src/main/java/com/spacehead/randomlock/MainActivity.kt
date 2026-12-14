@@ -38,7 +38,9 @@ class MainActivity : Activity() {
     private lateinit var count: TextView
     private lateinit var toggleBtn: TextView
     private lateinit var hint: TextView
+    private lateinit var origBtn: TextView
     private var images = listOf<Uri>()
+    private var skipBackup = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -63,6 +65,12 @@ class MainActivity : Activity() {
         row.addView(pill("Shuffle now", false) { shuffleNow() }, LinearLayout.LayoutParams(0, 48.px(), 1f).apply { leftMargin = 6.px() })
         root.addView(row, lp(top = 12))
 
+        val row2 = LinearLayout(this)
+        origBtn = pill("", false) { originalMenu() }
+        row2.addView(origBtn, LinearLayout.LayoutParams(0, 48.px(), 1f).apply { rightMargin = 6.px() })
+        row2.addView(pill("Restore original", false) { restoreOriginal() }, LinearLayout.LayoutParams(0, 48.px(), 1f).apply { leftMargin = 6.px() })
+        root.addView(row2, lp(top = 12))
+
         hint = label("", 12f, ACCENT).apply {
             setPadding(0, 14.px(), 0, 0)
             setOnClickListener { fixHint() }
@@ -75,11 +83,12 @@ class MainActivity : Activity() {
             stretchMode = GridView.STRETCH_COLUMN_WIDTH
             selector = GradientDrawable().apply { setColor(Color.TRANSPARENT) }
             isVerticalScrollBarEnabled = false
+            setOnItemClickListener { _, _, pos, _ -> preview(images[pos]) }
             setOnItemLongClickListener { _, _, pos, _ -> remove(pos); true }
             emptyView
         }
         root.addView(grid, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = 18.px() })
-        root.addView(label("Tip: add photos to the “${Album.NAME}” album in your Gallery — they join automatically. Long-press to remove.", 11f, MUTED).apply {
+        root.addView(label("Tip: add photos to the “${Album.NAME}” album in your Gallery — they join automatically. Tap to preview · long-press to remove.", 11f, MUTED).apply {
             setPadding(0, 12.px(), 0, 0); gravity = Gravity.CENTER
         })
         setContentView(root)
@@ -105,7 +114,25 @@ class MainActivity : Activity() {
     private fun toggle() {
         val on = !Prefs.enabled(this)
         if (on && images.isEmpty()) { toast("Add a few photos first"); return }
+        if (on && !Original.exists(this)) {
+            io.execute {
+                val ok = Original.backupCurrent(this)
+                runOnUiThread {
+                    if (ok) { toast("Your current lockscreen is saved"); toggle() }
+                    else AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                        .setTitle("Keep your current lockscreen?")
+                        .setMessage("Android doesn't let this app read your current lockscreen. Pick the same photo from your gallery so it can be restored anytime.")
+                        .setPositiveButton("Pick photo") { _, _ -> pickOriginal() }
+                        .setNegativeButton("Skip") { _, _ -> skipBackup = true; toggle() }
+                        .show()
+                }
+            }
+            if (!skipBackup) return
+        }
         Prefs.setEnabled(this, on)
+        if (!on && Original.exists(this)) io.execute {
+            if (Original.restore(this)) runOnUiThread { toast("Original lockscreen restored") }
+        }
         if (on) {
             ShuffleService.start(this)
             if (Build.MANUFACTURER.equals("samsung", true)) samsungTips()
@@ -123,6 +150,14 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(rc: Int, res: Int, data: Intent?) {
+        if (rc == 4 && res == RESULT_OK && data?.data != null) {
+            val u = data.data!!
+            io.execute {
+                val ok = Original.backupFrom(this, u)
+                runOnUiThread { toast(if (ok) "Original saved" else "Couldn't save"); refresh() }
+            }
+            return
+        }
         if (rc != 1 || res != RESULT_OK || data == null) return
         val uris = mutableListOf<Uri>()
         data.clipData?.let { for (i in 0 until it.itemCount) uris += it.getItemAt(i).uri }
@@ -132,6 +167,85 @@ class MainActivity : Activity() {
             val n = uris.count { Album.import(this, it) != null }
             runOnUiThread { toast("$n added to ${Album.NAME}"); refresh() }
         }
+    }
+
+    private fun pickOriginal() = startActivityForResult(
+        if (Build.VERSION.SDK_INT >= 33) Intent(MediaStore.ACTION_PICK_IMAGES)
+        else Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 4)
+
+    private fun originalMenu() {
+        val opts = arrayOf("Save current lockscreen", "Choose from gallery", "View saved original")
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Original lockscreen")
+            .setItems(opts) { _, w ->
+                when (w) {
+                    0 -> io.execute {
+                        val ok = Original.backupCurrent(this)
+                        runOnUiThread {
+                            toast(if (ok) "Saved" else "Blocked by Android — choose from gallery instead")
+                            if (!ok) pickOriginal() else refresh()
+                        }
+                    }
+                    1 -> pickOriginal()
+                    2 -> Original.bitmap(this)?.let { showPreview(it, null) } ?: toast("Nothing saved yet")
+                }
+            }.show()
+    }
+
+    private fun restoreOriginal() {
+        if (!Original.exists(this)) { toast("No original saved yet"); return }
+        if (Prefs.enabled(this)) { Prefs.setEnabled(this, false); ShuffleService.stop(this) }
+        io.execute {
+            val ok = Original.restore(this)
+            runOnUiThread { toast(if (ok) "Original lockscreen restored · rotation off" else "Restore failed"); refresh() }
+        }
+    }
+
+    // ---------- lockscreen preview ----------
+    private fun preview(uri: Uri) = io.execute {
+        val bmp = runCatching {
+            contentResolver.openInputStream(uri)?.use {
+                android.graphics.BitmapFactory.decodeStream(it, null,
+                    android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 })
+            }
+        }.getOrNull() ?: return@execute
+        runOnUiThread { showPreview(bmp, uri) }
+    }
+
+    private fun showPreview(bmp: android.graphics.Bitmap, uri: Uri?) {
+        val d = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val frame = FrameLayout(this)
+        frame.addView(ImageView(this).apply {
+            setImageBitmap(bmp); scaleType = ImageView.ScaleType.CENTER_CROP
+        }, FrameLayout.LayoutParams(-1, -1))
+        // Mock lockscreen overlay so you see how it will actually look
+        val now = java.util.Calendar.getInstance()
+        val overlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, 90.px(), 0, 0)
+            addView(label(String.format("%02d:%02d", now.get(java.util.Calendar.HOUR_OF_DAY), now.get(java.util.Calendar.MINUTE)), 76f, Color.WHITE).apply {
+                typeface = Typeface.create("sans-serif-thin", Typeface.NORMAL)
+                setShadowLayer(12f, 0f, 2f, Color.parseColor("#66000000"))
+            })
+            addView(label(java.text.SimpleDateFormat("EEE, d MMMM", java.util.Locale.getDefault()).format(now.time), 16f, Color.WHITE).apply {
+                setShadowLayer(8f, 0f, 1f, Color.parseColor("#66000000"))
+            })
+        }
+        frame.addView(overlay, FrameLayout.LayoutParams(-1, -2))
+        val bar = LinearLayout(this).apply { setPadding(22.px(), 0, 22.px(), 36.px()) }
+        bar.addView(pill("Close", false) { d.dismiss() }.apply { setBackgroundColor(Color.TRANSPARENT)
+            background = GradientDrawable().apply { cornerRadius = 100f * dp; setColor(Color.parseColor("#80000000")) } },
+            LinearLayout.LayoutParams(0, 52.px(), 1f).apply { rightMargin = 6.px() })
+        if (uri != null) bar.addView(pill("Set as lockscreen", true) {
+            io.execute {
+                if (!Original.exists(this)) Original.backupCurrent(this)
+                val ok = WallpaperChanger.setOne(applicationContext, uri)
+                runOnUiThread { toast(if (ok) "Lockscreen set" else "Couldn't set"); d.dismiss() }
+            }
+        }.apply { (background as GradientDrawable).setColor(ACCENT); setTextColor(BG) },
+            LinearLayout.LayoutParams(0, 52.px(), 1f).apply { leftMargin = 6.px() })
+        frame.addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        d.setContentView(frame); d.show()
     }
 
     private fun shuffleNow() = io.execute {
@@ -185,6 +299,7 @@ class MainActivity : Activity() {
                 toggleBtn.text = if (on) "●  Rotation on" else "Turn on rotation"
                 (toggleBtn.background as GradientDrawable).setColor(if (on) ACCENT else CARD)
                 toggleBtn.setTextColor(if (on) BG else TEXT)
+                origBtn.text = if (Original.exists(this)) "Original ✓" else "Save original"
                 hint.text = when {
                     !hasRead() -> "Allow photo access to see your album  →"
                     on && !batteryExempt() -> "Allow background so rotation never stops  →"

@@ -17,11 +17,22 @@ object WallpaperChanger {
     fun shuffle(context: Context): Boolean {
         val images = Album.list(context)
         if (images.isEmpty()) return false
+        return apply(context, images, pickIndex(context, images))
+    }
+
+    /** Sets one specific photo (used by the in-app preview). */
+    fun setOne(context: Context, uri: Uri): Boolean = apply(context, listOf(uri), 0)
+
+    private fun pickIndex(context: Context, images: List<Uri>): Int {
         val last = Prefs.last(context)
         var idx = rng.nextInt(images.size)
         if (images.size > 1 && images[idx].lastPathSegment?.toLongOrNull() == last) {
             idx = (idx + 1 + rng.nextInt(images.size - 1)) % images.size
         }
+        return idx
+    }
+
+    private fun apply(context: Context, images: List<Uri>, idx: Int): Boolean {
         // Keep the CPU awake while decoding/setting: after screen-off, Samsung (and others)
         // aggressively suspend the CPU, which can abort the change half-way.
         val wl = context.getSystemService(PowerManager::class.java)
