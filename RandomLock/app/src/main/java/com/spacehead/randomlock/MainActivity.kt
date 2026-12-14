@@ -19,6 +19,7 @@ class MainActivity : Activity() {
     private lateinit var grid: GridView
     private lateinit var toggle: Switch
     private lateinit var info: TextView
+    private lateinit var battery: Button
     private var images = listOf<String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,6 +50,11 @@ class MainActivity : Activity() {
             }
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(buttons)
+        battery = Button(this).apply {
+            text = "Keep running in background (Samsung: required)"
+            setOnClickListener { openBatterySettings() }
+        }
+        root.addView(battery)
         grid = GridView(this).apply {
             numColumns = 3
             horizontalSpacing = pad / 2
@@ -63,11 +69,38 @@ class MainActivity : Activity() {
         refresh()
     }
 
+    override fun onResume() {
+        super.onResume()
+        val pm = getSystemService(android.os.PowerManager::class.java)
+        battery.visibility = if (pm.isIgnoringBatteryOptimizations(packageName)) View.GONE else View.VISIBLE
+    }
+
+    /** Samsung's "sleeping apps" / battery optimisation kills the screen-off listener otherwise. */
+    @android.annotation.SuppressLint("BatteryLife")
+    private fun openBatterySettings() {
+        val req = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:$packageName"))
+        val fallback = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:$packageName"))
+        runCatching { startActivity(req) }.onFailure { startActivity(fallback) }
+    }
+
     private fun setEnabled(on: Boolean) {
         if (on && Store.images(this).isEmpty()) {
             toast("Add some images first"); toggle.isChecked = false; return
         }
         enabled = on
+        if (on && Build.MANUFACTURER.equals("samsung", true)) {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Samsung setup")
+                .setMessage("For a new lockscreen every time:\n\n" +
+                    "1. Allow background use (button below).\n" +
+                    "2. Settings → Lock screen → Wallpaper services → None " +
+                    "(turn off Dynamic Lock Screen / Glance).\n" +
+                    "3. Settings → Battery → Background usage limits → make sure RandomLock " +
+                    "is not in Sleeping / Deep sleeping apps.")
+                .setPositiveButton("OK", null).show()
+        }
         if (on) ShuffleService.start(this) else ShuffleService.stop(this)
     }
 
