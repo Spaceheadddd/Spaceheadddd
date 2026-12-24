@@ -5,7 +5,12 @@
 const fs = require("fs");
 const path = require("path");
 
-const ENDPOINT = process.env.OVERPASS_URL || "https://overpass-api.de/api/interpreter";
+const ENDPOINTS = (process.env.OVERPASS_URL ? [process.env.OVERPASS_URL] : []).concat([
+  "https://overpass.kumi.systems/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter",
+  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+  "https://overpass-api.de/api/interpreter",
+]);
 const OUT = __dirname;
 
 // Areas: local government areas around Newcastle NSW.
@@ -42,13 +47,22 @@ const NICHES = {
   ],
 };
 
-function buildQuery() {
-  const areaDefs = AREAS.map((a, i) => `area["name"="${a}"]["boundary"="administrative"]->.a${i};`).join("\n");
-  const parts = [];
-  for (const tags of Object.values(NICHES))
-    for (const t of tags)
-      AREAS.forEach((_, i) => parts.push(`nwr${t}(area.a${i});`));
-  return `[out:json][timeout:120];\n${areaDefs}\n(\n${parts.join("\n")}\n);\nout center tags;`;
+function buildQuery(area, tags) {
+  return `[out:json][timeout:90];\narea["name"="${area}"]["boundary"="administrative"]->.a;\n(\n${tags.map((x) => `nwr${x}(area.a);`).join("\n")}\n);\nout center tags;`;
+}
+
+async function runQuery(q) {
+  let last;
+  for (let attempt = 0; attempt < 2; attempt++)
+    for (const url of ENDPOINTS) {
+      try {
+        const res = await fetch(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "lead-engine/0.1" }, body: "data=" + encodeURIComponent(q), signal: AbortSignal.timeout(150000) });
+        if (res.ok) return (await res.json()).elements || [];
+        last = `${url} -> ${res.status}`;
+      } catch (e) { last = `${url} -> ${e.cause?.code || e.message}`; }
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  throw new Error("All map servers failed: " + last);
 }
 
 function nicheOf(tags) {
@@ -149,14 +163,14 @@ function summary(leads) {
 }
 
 (async () => {
-  console.log("Asking OpenStreetMap for businesses...");
-  const res = await fetch(ENDPOINT, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "lead-engine/0.1" },
-    body: "data=" + encodeURIComponent(buildQuery()),
-  });
-  if (!res.ok) throw new Error(`Overpass error ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  const data = await res.json();
+  const elements = [];
+  for (const area of AREAS)
+    for (const [niche, tags] of Object.entries(NICHES)) {
+      const got = await runQuery(buildQuery(area, tags));
+      console.log(`  ${area} / ${niche}: ${got.length}`);
+      elements.push(...got);
+    }
+  const data = { elements };
   const leads = dedupe((data.elements || []).map(toLead)).sort((a, b) => a.niche.localeCompare(b.niche) || a.suburb.localeCompare(b.suburb) || a.name.localeCompare(b.name));
   fs.writeFileSync(path.join(OUT, "leads.json"), JSON.stringify(leads, null, 2));
   fs.writeFileSync(path.join(OUT, "leads.csv"), toCSV(leads));

@@ -1,6 +1,6 @@
 // Lead engine, step 2: check each lead's website is live, collect public emails,
 // and note which chat / booking tools the site already uses.
-// Usage:  node check.js   (reads leads.json, writes leads-checked.json/.csv, check-summary.txt)
+// Usage:  node check.js   (reads leads.json, writes it back plus leads-checked.csv, check-summary.txt)
 // No packages needed (Node 18+). Polite: max 4 pages per site, a few sites at a time.
 
 const fs = require("fs");
@@ -82,6 +82,8 @@ async function checkLead(lead) {
   const r = { site_checked: new Date().toISOString().slice(0, 10), site_status: "no website", http_status: "", final_url: "", https: "", response_ms: "",
     emails_found: "", email_best: lead.email || "", address_from_site: "", address_best: lead.full_address || "", chat_tool: "", ai_tool: "", booking_tool: "", site_platform: "", pages_checked: 0 };
   if (!base) return { ...lead, ...r };
+  // If httpx (probe.js) already found the site isn't live, don't crawl it again.
+  if (lead.site_status && !lead.site_status.startsWith("live")) return { ...lead, ...r, site_status: lead.site_status, http_status: lead.http_status ?? "" };
 
   let home = await get(base);
   if (!home.ok && base.startsWith("https://")) { const alt = await get(base.replace("https://", "http://")); if (alt.ok) home = alt; }
@@ -89,7 +91,7 @@ async function checkLead(lead) {
   r.response_ms = home.ms;
   if (!home.ok) { r.site_status = home.status ? `down (${home.status})` : `unreachable (${home.error})`; return { ...lead, ...r }; }
 
-  r.site_status = "live";
+  r.site_status = lead.site_status || "live";
   r.final_url = home.finalUrl;
   r.https = home.finalUrl.startsWith("https://") ? "yes" : "no";
   const origin = new URL(home.finalUrl).origin;
@@ -153,7 +155,7 @@ function summary(rows) {
   const leads = JSON.parse(fs.readFileSync(path.join(DIR, "leads.json"), "utf8"));
   console.log(`Checking ${leads.filter((l) => l.website).length} websites from ${leads.length} leads...`);
   const rows = await pool(leads, CONCURRENCY, checkLead);
-  fs.writeFileSync(path.join(DIR, "leads-checked.json"), JSON.stringify(rows, null, 2));
+  fs.writeFileSync(path.join(DIR, "leads.json"), JSON.stringify(rows, null, 2));
   fs.writeFileSync(path.join(DIR, "leads-checked.csv"), toCSV(rows));
   const s = summary(rows);
   fs.writeFileSync(path.join(DIR, "check-summary.txt"), s + "\n");
