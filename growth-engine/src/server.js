@@ -1,0 +1,103 @@
+// API server (Hono). Every route except /health and public forms needs an API key: "authorization: Bearer ge_..."
+const path = require("path");
+const crypto = require("crypto");
+const { Hono } = require("hono");
+const { serve } = require("@hono/node-server");
+const { z } = require("zod");
+const { open, hash } = require("./db");
+const { loadAll } = require("./rules");
+const { createEngine, publicContact } = require("./engine");
+
+function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenants"), adminToken = process.env.ADMIN_TOKEN } = {}) {
+  const books = loadAll(tenantsDir);
+  for (const b of Object.values(books)) db.prepare("INSERT OR IGNORE INTO tenants (id, name) VALUES (?, ?)").run(b.tenant, b.name);
+  const engine = createEngine(db, books);
+  const app = new Hono();
+
+  app.onError((err, c) => err.name === "ZodError" ? c.json({ error: "invalid input", issues: err.issues }, 400) : c.json({ error: err.message }, err.status || 500));
+  app.get("/health", (c) => c.json({ ok: true, tenants: Object.keys(books) }));
+
+  // Admin: create an API key for a connected app (protected by ADMIN_TOKEN).
+  app.post("/admin/tenants/:tenant/keys", async (c) => {
+    if (!adminToken || c.req.header("authorization") !== `Bearer ${adminToken}`) return c.json({ error: "unauthorised" }, 401);
+    const tenant = c.req.param("tenant");
+    if (!books[tenant]) return c.json({ error: "unknown tenant" }, 404);
+    const { label = "app" } = await c.req.json().catch(() => ({}));
+    const key = "ge_" + crypto.randomBytes(24).toString("hex");
+    db.prepare("INSERT INTO api_keys (hash, tenant_id, label) VALUES (?,?,?)").run(hash(key), tenant, label);
+    return c.json({ key, tenant, label, note: "Store this key now; it is not shown again." }, 201);
+  });
+
+  // Public capture form: a landing page or QR page posts here. No key needed; tenant is in the URL.
+  const Form = z.object({ email: z.string().email(), name: z.string().max(120).optional(), phone: z.string().max(40).optional(), message: z.string().max(2000).optional(), consent: z.union([z.boolean(), z.literal("on"), z.literal("yes")]).optional(), source: z.string().max(80).optional() });
+  app.post("/f/:tenant", async (c) => {
+    const tenant = c.req.param("tenant");
+    const raw = c.req.header("content-type")?.includes("json") ? await c.req.json() : Object.fromEntries(await c.req.formData());
+    const f = Form.parse(raw);
+    const r = await engine.handleEvent(tenant, { type: "form.submitted", source: f.source || "form", contact: { email: f.email, name: f.name, phone: f.phone, consent: !!f.consent }, data: { message: f.message || "" } });
+    return c.json({ ok: true, state: r.contact.state });
+  });
+
+  // Unsubscribe link target.
+  app.get("/u/:tenant/:contact", (c) => {
+    db.prepare("UPDATE contacts SET unsubscribed = 1 WHERE tenant_id = ? AND id = ?").run(c.req.param("tenant"), c.req.param("contact"));
+    return c.text("You have been unsubscribed.");
+  });
+
+  // Everything under /v1 needs an API key, which fixes the tenant.
+  app.use("/v1/*", async (c, next) => {
+    const key = (c.req.header("authorization") || "").replace(/^Bearer\s+/i, "");
+    const row = key && db.prepare("SELECT tenant_id FROM api_keys WHERE hash = ?").get(hash(key));
+    if (!row) return c.json({ error: "invalid API key" }, 401);
+    c.set("tenant", row.tenant_id);
+    await next();
+  });
+
+  const Event = z.object({ type: z.string().min(1).max(80), contact: z.object({ email: z.string().email().optional(), phone: z.string().optional(), name: z.string().optional(), consent: z.boolean().optional() }).default({}), data: z.record(z.any()).default({}), source: z.string().optional() });
+  app.post("/v1/events", async (c) => c.json(await engine.handleEvent(c.get("tenant"), Event.parse(await c.req.json())), 202));
+
+  app.get("/v1/contacts", (c) => {
+    const { state, email } = c.req.query();
+    let sql = "SELECT * FROM contacts WHERE tenant_id = ?"; const args = [c.get("tenant")];
+    if (state) { sql += " AND state = ?"; args.push(state); }
+    if (email) { sql += " AND email = ?"; args.push(email.toLowerCase()); }
+    return c.json(db.prepare(sql + " ORDER BY created_at DESC LIMIT 500").all(...args).map(publicContact));
+  });
+  app.get("/v1/contacts/:id", (c) => {
+    const row = db.prepare("SELECT * FROM contacts WHERE tenant_id = ? AND id = ?").get(c.get("tenant"), c.req.param("id"));
+    return row ? c.json({ ...publicContact(row), events: db.prepare("SELECT type, data, at FROM events WHERE contact_id = ? ORDER BY id").all(row.id), messages: db.prepare("SELECT channel, subject, status, at FROM messages WHERE contact_id = ? ORDER BY id").all(row.id), jobs: db.prepare("SELECT template, status, run_at FROM jobs WHERE contact_id = ? ORDER BY id").all(row.id) }) : c.json({ error: "not found" }, 404);
+  });
+  app.delete("/v1/contacts/:id", (c) => {  // privacy: delete on request
+    const t = c.get("tenant"), id = c.req.param("id");
+    for (const tbl of ["events", "jobs", "messages"]) db.prepare(`DELETE FROM ${tbl} WHERE tenant_id = ? AND contact_id = ?`).run(t, id);
+    const r = db.prepare("DELETE FROM contacts WHERE tenant_id = ? AND id = ?").run(t, id);
+    return c.json({ deleted: r.changes });
+  });
+
+  const Hook = z.object({ url: z.string().url(), events: z.array(z.string()).default(["*"]) });
+  app.post("/v1/webhooks", async (c) => {
+    const h = Hook.parse(await c.req.json());
+    const secret = "whsec_" + crypto.randomBytes(20).toString("hex");
+    const r = db.prepare("INSERT INTO webhooks (tenant_id, url, secret, events) VALUES (?,?,?,?)").run(c.get("tenant"), h.url, secret, JSON.stringify(h.events));
+    return c.json({ id: Number(r.lastInsertRowid), url: h.url, events: h.events, secret }, 201);
+  });
+  app.get("/v1/stats", (c) => {
+    const t = c.get("tenant");
+    return c.json({
+      contacts_by_state: db.prepare("SELECT state, COUNT(*) n FROM contacts WHERE tenant_id = ? GROUP BY state").all(t),
+      contacts_by_source: db.prepare("SELECT source, COUNT(*) n FROM contacts WHERE tenant_id = ? GROUP BY source").all(t),
+      messages: db.prepare("SELECT status, COUNT(*) n FROM messages WHERE tenant_id = ? GROUP BY status").all(t),
+      jobs: db.prepare("SELECT status, COUNT(*) n FROM jobs WHERE tenant_id = ? GROUP BY status").all(t),
+    });
+  });
+
+  return { app, engine, db, books };
+}
+
+if (require.main === module) {
+  const { app, engine } = createApp();
+  engine.startTimers();
+  const port = Number(process.env.PORT || 8787);
+  serve({ fetch: app.fetch, port }, () => console.log(`Growth engine on http://localhost:${port}`));
+}
+module.exports = { createApp };

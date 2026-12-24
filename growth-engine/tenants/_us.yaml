@@ -1,0 +1,22 @@
+tenant: us
+name: Tenant Zero (our outreach)
+niche: b2b-outreach
+states: [new, contacted, replied, demo_booked, client, not_interested]
+templates:
+  follow_up:
+    subject: "Following up: quick idea for {{business_name}}"
+    body: "Hi {{business_name}} team, just following up on my note last week about a 24/7 booking assistant. Happy to show you a 10-minute demo."
+events:
+  outreach.sent:
+    - set_state: contacted
+    - schedule: { template: follow_up, after: 5d, cancel_if_state: [replied, demo_booked, client, not_interested] }
+  outreach.replied:
+    - set_state: replied
+  demo.booked:
+    - set_state: demo_booked
+  client.signed:
+    - set_state: client
+  outreach.declined:
+    - set_state: not_interested
+    - cancel_scheduled: all
+compliance: { consent_required: false }

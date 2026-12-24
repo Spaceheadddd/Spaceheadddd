@@ -1,0 +1,36 @@
+tenant: demo-physio
+name: Demo Physio Hamilton
+niche: clinic
+notify: { email: frontdesk@example.com }
+states: [new, captured, booked, completed, lost]
+templates:
+  instant_reply:
+    subject: "Thanks {{name}}, we got your message"
+    body: "Hi {{name}}, thanks for contacting {{business}}. You can book here: https://example.com/book. We'll also reply personally soon."
+  nudge:
+    subject: "Still keen to book, {{name}}?"
+    body: "Hi {{name}}, just checking in. Here's the booking link again: https://example.com/book"
+  booking_confirmed:
+    subject: "You're booked in, {{name}}"
+    body: "See you {{time}}. Parking is at the rear of the building."
+  thank_you:
+    subject: "Thanks for visiting {{business}}"
+    body: "Thanks for coming in today, {{name}}. If you have a moment, we'd value a Google review: https://example.com/review"
+  recall:
+    subject: "Time for a check-up?"
+    body: "Hi {{name}}, it's been about 6 months. Book your next visit: https://example.com/book"
+    promotional: true
+events:
+  form.submitted:
+    - set_state: captured
+    - send: instant_reply
+    - notify: "New enquiry from {{name}}"
+    - schedule: { template: nudge, after: 24h, cancel_if_state: [booked, completed] }
+  booking.created:
+    - set_state: booked
+    - send: booking_confirmed
+  booking.completed:
+    - set_state: completed
+    - schedule: { template: thank_you, after: 4h }
+    - schedule: { template: recall, after: 180d, cancel_if_state: [booked] }
+compliance: { consent_required: true }

@@ -1,0 +1,315 @@
+# Growth Engine: Design
+
+*One engine that finds customers, captures them, replies instantly, follows them up and brings them back, for any business. We sell it as a managed service, we use it ourselves ("tenant zero"), and any of our other apps can plug into it.*
+
+---
+
+## Contents
+
+| # | Section |
+|---|---|
+| 1 | What the engine is |
+| 2 | Principles |
+| 3 | Modules |
+| 4 | How it all flows |
+| 5 | Connecting other apps |
+| 6 | Tenants and rulebooks |
+| 7 | Data model |
+| 8 | Open-source tools (full list) |
+| 9 | Folder layout |
+| 10 | Packages we sell |
+| 11 | Compliance built in |
+| 12 | Build order and status |
+
+---
+
+## 1. What the engine is
+
+This section says what we are building and who it serves.
+
+| | |
+|---|---|
+| **What** | A multi-client ("multi-tenant") engine with fixed machinery and a rulebook per client |
+| **For clients** | Clinics, salons, trades, cafes, restaurants, e-commerce, apps. Each gets its own rulebook. |
+| **For us** | Tenant zero: the lead finder plus outreach, run on the same engine |
+| **For our other apps** | Any app connects through the API, sends events and receives webhooks (Section 5) |
+| **Cost to run** | $0 to start (open source plus free tiers). Paid ad spend is optional and comes from the client's budget. |
+
+---
+
+## 2. Principles
+
+These rules keep the engine reliable and safe. Every module follows them.
+
+1. **Fixed rules, not AI guesses.** States, timers and sends follow the rulebook.
+2. **AI only drafts.** A person approves anything public, including posts, replies and new ad campaigns.
+3. **Rules are separate from machinery.** A new client or business type is a new rulebook, never new code.
+4. **Every row has a tenant.** One client can never see another client's data.
+5. **Owned data.** Every visitor from every channel, paid or free, ends up in the client's own database with consent.
+6. **API first.** Everything the admin screen can do, an app can do through the API.
+
+---
+
+## 3. Modules
+
+This is the full list of modules. Section 12 shows the build order.
+
+| # | Module | What it does |
+|---|---|---|
+| M1 | **Core** | Tenants, rulebooks, contacts, events, state machine, timers |
+| M2 | **Capture** | Forms, QR scans, chat, bookings, ad lead forms, and app events go in under a tenant |
+| M3 | **Instant reply** | Replies within seconds by email (SMS and Messenger as add-ons) and alerts the business |
+| M4 | **Follow-up** | Cancellable nudges, reminders, thank-you messages, review requests, recalls |
+| M5 | **Lead finder** | Our current engine: collect, check, verify, score, drafts, sheet (`lead-engine/`) |
+| M6 | **Steady traffic** | Local landing pages, Google profile help, QR pages, referral links, "Powered by" links |
+| M7 | **Bursts** | One-click campaigns: page, tracked links, referral contest, drafted posts, report |
+| M8 | **Local ad network** | Clients show each other's offers to opted-in customers, balanced and tracked |
+| M9 | **Intent radar** | Watches RSS feeds, forums and Q&A sites, drafts helpful replies for a person to post |
+| M10 | **Paid connector** | Meta, Google and TikTok lead forms in, conversions back, audience sync |
+| M11 | **Auto campaigns** | Drafts, previews, launches (paused until approved), optimises within a hard budget cap |
+| M12 | **AI helper** | Draft-only: replies, posts, ad text, chat answers |
+| M13 | **Chat and phone** | The AI receptionist (`ai-receptionist/`) as a capture channel. Phone is an add-on. |
+| M14 | **Reports** | Per tenant: enquiries, bookings, reviews, cost per booking, best sources |
+| M15 | **Connect** | API keys, inbound events, outbound webhooks and an SDK for our other apps |
+
+---
+
+## 4. How it all flows
+
+This shows how traffic turns into owned, recirculated contacts.
+
+```
+ TRAFFIC  (M5 lead finder, M6 pages/QR/referrals, M7 bursts, M8 ad network,
+           M9 radar, M10/M11 paid ads, M13 chat/phone, your other apps)
+     |
+     v
+ CAPTURE (M2)  ->  contact saved under tenant_id, with source and consent
+     |
+     v
+ CORE (M1): event -> rulebook -> state change -> actions + timers
+     |
+     +--> INSTANT REPLY (M3) within seconds, business alerted
+     +--> FOLLOW-UP (M4) nudges cancelled automatically when the contact moves on
+     +--> WEBHOOKS OUT (M15) to any connected app
+     |
+     v
+ RECIRCULATE: customer list, referrals, ad network, recalls  ->  back to TRAFFIC for $0
+     |
+     v
+ REPORTS (M14), results sent back to ad platforms (M10)
+```
+
+---
+
+## 5. Connecting other apps
+
+Any of our apps, or a client's app, can connect to the engine. Every connection uses the same four parts.
+
+| Part | How it works |
+|---|---|
+| **API key per app** | Each tenant can create keys (`ge_...`). A key belongs to one tenant, so an app only ever sees its own tenant's data. |
+| **Events in** | `POST /v1/events` with `{ type, contact, data }`, e.g. `user.signed_up`, `order.paid`, `booking.completed`. The rulebook decides what happens. |
+| **Contacts API** | `GET/POST /v1/contacts`, so apps can read and update contacts and states |
+| **Webhooks out** | The engine sends signed events (`contact.state_changed`, `message.sent`, `lead.captured`) to URLs the app registers. Each is signed with HMAC-SHA256 in the `x-engine-signature` header. |
+| **SDK** | A tiny JS client (`sdk/engine.js`): `engine.track("order.paid", { email })` |
+| **No-code** | Activepieces or n8n-style tools can call the same API |
+
+**Example: one of your apps sends a sign-up**
+```bash
+curl -X POST https://engine.example/v1/events \
+  -H "authorization: Bearer ge_xxx" -H "content-type: application/json" \
+  -d '{"type":"user.signed_up","contact":{"email":"sam@example.com","name":"Sam"}}'
+```
+The rulebook then sends a welcome email, starts a 24-hour "no activity" nudge, cancels it if `user.activated` arrives, and posts `contact.state_changed` back to the app.
+
+---
+
+## 6. Tenants and rulebooks
+
+Each client is a tenant with one rulebook file. This is the only thing that changes between clients.
+
+```yaml
+tenant: hamilton-physio
+name: Hamilton Physio
+niche: clinic
+notify: { email: frontdesk@example.com }
+states: [captured, engaged, booked, completed, reviewed, lost]
+templates:
+  instant_reply: { subject: "Thanks {{name}}, here are our next times", body: "..." }
+events:
+  form.submitted:
+    - set_state: captured
+    - send: instant_reply
+    - notify: "New enquiry from {{name}}"
+    - schedule: { template: nudge, after: 24h, cancel_if_state: [booked, completed] }
+  booking.completed:
+    - set_state: completed
+    - schedule: { template: review_request, after: 4h }
+    - schedule: { template: recall, after: 180d }
+compliance: { consent_required: true }
+```
+
+Rulebooks are validated (Zod) when loaded, so a mistake stops at load time instead of breaking a live client.
+
+---
+
+## 7. Data model
+
+These are the core tables. Every table has `tenant_id`.
+
+| Table | Holds |
+|---|---|
+| `tenants` | id, name, rulebook |
+| `api_keys` | key hash, tenant, label (one per connected app) |
+| `contacts` | email, phone, name, state, source, consent, data |
+| `events` | everything that happened, in order (the audit trail) |
+| `jobs` | scheduled sends with run time, status and cancel rules |
+| `messages` | every message sent, by channel |
+| `webhooks` | URLs that apps registered, with secrets |
+
+Development uses SQLite (built into Node). Production uses Postgres with row-level security. The schema is the same.
+
+---
+
+## 8. Open-source tools (full list)
+
+These are all the tools used to build and ship the engine end to end. **Status:** "Used" means it's in the code now. "Planned" means it comes in a later phase.
+
+### 8.1 Core and API
+| Tool | Purpose | Link | Licence | Status |
+|---|---|---|---|---|
+| Node.js | Runtime | https://github.com/nodejs/node | MIT | Used |
+| Hono | API and webhook server | https://github.com/honojs/hono | MIT | Used |
+| @hono/node-server | Runs Hono on Node | https://github.com/honojs/node-server | MIT | Used |
+| Zod | Validates rulebooks and API input | https://github.com/colinhacks/zod | MIT | Used |
+| yaml | Reads rulebook files | https://github.com/eemeli/yaml | ISC | Used |
+| SQLite (node:sqlite) | Development database | https://sqlite.org | Public domain | Used |
+| PostgreSQL | Production database with row-level security | https://github.com/postgres/postgres | PostgreSQL | Planned |
+| Graphile Worker | Postgres-backed timers and jobs in production | https://github.com/graphile/worker | MIT | Planned |
+| XState | Visual, testable state machines for complex flows | https://github.com/statelyai/xstate | MIT | Planned |
+
+### 8.2 Messaging and approvals
+| Tool | Purpose | Link | Licence | Status |
+|---|---|---|---|---|
+| Nodemailer | Sends email over SMTP (Brevo/Resend free tiers) | https://github.com/nodemailer/nodemailer | MIT-0 | Used |
+| MJML | Email layouts that work in every inbox | https://github.com/mjmlio/mjml | MIT | Planned |
+| listmonk | Newsletters and large lists | https://github.com/knadh/listmonk | AGPL-3.0 (run as a separate service) | Planned |
+| grammY | Telegram bot for approvals and alerts | https://github.com/grammyjs/grammY | MIT | Planned |
+| Cal.com | Booking pages | https://github.com/calcom/cal.com | AGPL-3.0 (run as a separate service) | Planned |
+
+### 8.3 Traffic
+| Tool | Purpose | Link | Licence | Status |
+|---|---|---|---|---|
+| Astro | Landing pages, QR pages, campaign pages | https://github.com/withastro/astro | MIT | Planned |
+| node-qrcode | QR codes | https://github.com/soldair/node-qrcode | MIT | Planned |
+| Satori | Ad and social images from templates | https://github.com/vercel/satori | MPL-2.0 | Planned |
+| FFmpeg | Short vertical videos | https://github.com/FFmpeg/FFmpeg | LGPL/GPL (run as a tool) | Planned |
+| rss-parser | Intent radar feeds | https://github.com/rbren/rss-parser | MIT | Planned |
+
+### 8.4 Lead finder (built, in `lead-engine/`)
+| Tool | Purpose | Link | Licence | Status |
+|---|---|---|---|---|
+| OpenStreetMap / Overpass | Business data | https://wiki.openstreetmap.org/wiki/Overpass_API | ODbL | Used |
+| Overture Maps + overturemaps CLI | Business data with websites and phones | https://github.com/OvertureMaps/overturemaps-py | CDLA-Permissive-2.0 / MIT | Used |
+| Nominatim | Suburbs and postcodes | https://github.com/osm-search/Nominatim | GPL (we use the public service) | Used |
+| httpx | Website live checks and tech detection | https://github.com/projectdiscovery/httpx | MIT | Used |
+| openpyxl | Spreadsheet output | https://foss.heptapod.net/openpyxl/openpyxl | MIT | Used |
+
+### 8.5 Paid ad connectors
+| Tool | Purpose | Link | Licence | Status |
+|---|---|---|---|---|
+| Meta Business SDK | Lead ads, Conversions API, campaigns | https://github.com/facebook/facebook-nodejs-business-sdk | Facebook Platform licence | Planned |
+| google-ads-api | Google Ads campaigns and conversions | https://github.com/Opteo/google-ads-api | MIT | Planned |
+| TikTok Business API SDK | TikTok leads and campaigns | https://github.com/tiktok/tiktok-business-api-sdk | MIT | Planned |
+
+### 8.6 AI helper
+| Tool | Purpose | Link | Licence | Status |
+|---|---|---|---|---|
+| Ollama | Local AI drafting at $0 | https://github.com/ollama/ollama | MIT | Planned |
+| Cloudflare Workers AI | Free-tier hosted AI | https://developers.cloudflare.com/workers-ai/ | Service (free tier) | Planned |
+
+### 8.7 Tracking, admin and ops
+| Tool | Purpose | Link | Licence | Status |
+|---|---|---|---|---|
+| Umami | Page analytics | https://github.com/umami-software/umami | MIT | Planned |
+| PostHog | Funnels and attribution | https://github.com/PostHog/posthog | MIT | Planned |
+| Twenty | CRM screen for clients | https://github.com/twentyhq/twenty | AGPL-3.0 (separate service) | Planned |
+| Activepieces | No-code connections to other apps | https://github.com/activepieces/activepieces | MIT (community) | Planned |
+| Uptime Kuma | Uptime alerts | https://github.com/louislam/uptime-kuma | MIT | Planned |
+| Docker + Compose | Packaging and deploy | https://github.com/docker/compose | Apache-2.0 | Planned |
+| Caddy | HTTPS web server | https://github.com/caddyserver/caddy | Apache-2.0 | Planned |
+| GitHub Actions | Tests and deploy | https://github.com/features/actions | Free tier | Planned |
+
+**On AGPL tools** (listmonk, Cal.com, Twenty): we run them **unchanged as separate services** and talk to them over their APIs. That keeps our engine code private. If we change their code and offer it to clients, we must publish those changes.
+
+**Hosting at $0:** Oracle Cloud Always Free VM (https://www.oracle.com/cloud/free/) for the engine, and Cloudflare Pages (https://pages.cloudflare.com) for pages.
+
+---
+
+## 9. Folder layout
+
+This is the repository layout as built so far, plus what's planned.
+
+```
+growth-engine/
+  DESIGN.md            this document
+  src/
+    server.js          Hono API: events, contacts, keys, webhooks, forms
+    db.js              schema + queries (SQLite now, Postgres later)
+    rules.js           loads and validates rulebooks, runs actions
+    jobs.js            timers: scheduled sends, cancel rules
+    channels.js        email (Nodemailer), log channel for testing
+    webhooks.js        signed outgoing webhooks
+  sdk/engine.js        tiny client for our other apps
+  tenants/
+    _us.yaml           tenant zero (our outreach)
+    demo-physio.yaml   example clinic rulebook
+  test/e2e.js          end-to-end test
+lead-engine/           M5 (already built)
+ai-receptionist/       M13 (already built)
+```
+
+---
+
+## 10. Packages we sell
+
+This maps the modules to what clients buy.
+
+| Package | Modules | For |
+|---|---|---|
+| Starter | M1–M4 | Any booking business |
+| Growth | Starter + M4 reviews and recalls + M6 + M14 | Clinics, salons, trades |
+| Full engine | Growth + M7, M8, M9, M12, M13 | Businesses that want to grow fast |
+| Paid boost | M10 + M11 (client pays ad spend) | Clients ready to spend on ads |
+| Lead finder | M5 | Clients who sell to other businesses |
+| Connect | M15 | App builders and clients with their own software |
+
+---
+
+## 11. Compliance built in
+
+These are handled by the engine, not left to memory.
+
+| Rule | How the engine handles it |
+|---|---|
+| Spam Act 2003 | A consent flag on every contact. Promotions only go to people who consented. Every email has an unsubscribe link. |
+| Privacy Act | Data is kept per tenant and can be exported or deleted on request |
+| Google and ACCC review rules | Review requests go to every customer the same way, with no rewards |
+| AHPRA (clinics) | Clinic templates contain no testimonials, and no health details go to ad platforms |
+| Ad platforms | Contacts are hashed before upload, campaigns start paused, and the budget cap is hard |
+| Social platforms | The engine drafts posts and a person publishes them |
+
+---
+
+## 12. Build order and status
+
+| Phase | Build | Status |
+|---|---|---|
+| 0 | Lead finder (M5) | **Done** |
+| 1 | Core + capture + instant reply + follow-ups + connect (M1–M4, M15) | **Built, tested (see test/e2e.js)** |
+| 2 | Tenant zero: outreach sends and reply tracking through the engine | Next |
+| 3 | Admin screen + Telegram approvals | Planned |
+| 4 | Pages, QR and referral links (M6) and bursts (M7) | Planned |
+| 5 | Local ad network (M8) and intent radar (M9) | Planned |
+| 6 | Paid connector and auto campaigns (M10, M11) | Planned |
+| 7 | Postgres, Graphile Worker, Docker deploy on Oracle Free | Planned |
