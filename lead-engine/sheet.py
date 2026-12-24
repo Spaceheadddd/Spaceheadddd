@@ -39,12 +39,12 @@ def category(l):
 
 
 def suburb(l):
-    s = tidy(l.get("suburb"))
-    if s:
-        return s
     m = re.search(r",\s*([A-Za-z' ]+?)\s+NSW", l.get("address_best") or "")
     if m:
         return m.group(1).strip()
+    s = tidy(l.get("suburb"))
+    if s:
+        return s
     m = re.search(r"\s[-|–]\s*([A-Z][A-Za-z' ]+)$", tidy(l.get("name")))
     return m.group(1).strip() if m and m.group(1).strip().lower() != "newcastle" or m else ""
 
