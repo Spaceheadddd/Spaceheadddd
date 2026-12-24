@@ -28,6 +28,18 @@ const NICHES = {
     '["shop"="massage"]',
     '["amenity"="clinic"]["healthcare:speciality"~"physio|chiro|osteo|podiat|massage"]',
   ],
+  "restaurant": [
+    '["amenity"="restaurant"]',
+  ],
+  "other-appointments": [
+    '["amenity"="dentist"]',
+    '["healthcare"="dentist"]',
+    '["amenity"="veterinary"]',
+    '["shop"="pet_grooming"]',
+    '["shop"="tattoo"]',
+    '["shop"="optician"]',
+    '["amenity"="driving_school"]',
+  ],
 };
 
 function buildQuery() {
@@ -41,6 +53,9 @@ function buildQuery() {
 
 function nicheOf(tags) {
   if (tags.shop === "hairdresser" || tags.shop === "beauty" || tags.shop === "hairdresser_supply") return "barber-salon";
+  if (tags.amenity === "restaurant") return "restaurant";
+  if (["dentist", "veterinary", "driving_school"].includes(tags.amenity) || tags.healthcare === "dentist" ||
+      ["pet_grooming", "tattoo", "optician"].includes(tags.shop)) return "other-appointments";
   return "allied-health";
 }
 
@@ -50,6 +65,13 @@ function categoryOf(t) {
   if (t.shop === "hairdresser") return /barber/.test(n) || t.hairdresser === "barber" || t.male === "yes" ? "barber" : "hair salon";
   if (t.shop === "beauty") return t.beauty ? `beauty (${t.beauty})` : "beauty";
   if (t.shop === "massage") return "massage";
+  if (t.amenity === "restaurant") return t.cuisine ? `restaurant (${t.cuisine.replace(/;/g, ", ")})` : "restaurant";
+  if (t.amenity === "dentist" || t.healthcare === "dentist") return "dental";
+  if (t.amenity === "veterinary") return "vet";
+  if (t.shop === "pet_grooming") return "pet grooming";
+  if (t.shop === "tattoo") return "tattoo";
+  if (t.shop === "optician") return "optician";
+  if (t.amenity === "driving_school") return "driving school";
   if (t.healthcare === "physiotherapist" || /physio/.test(s + n)) return "physiotherapy";
   if (/chiro/.test(s + n)) return "chiropractic";
   if (/osteo/.test(s + n)) return "osteopathy";
@@ -57,6 +79,12 @@ function categoryOf(t) {
   if (t.healthcare === "psychotherapist" || /psych/.test(s + n)) return "psychology";
   if (/massage/.test(s + n)) return "massage";
   return t.healthcare || t.amenity || "other";
+}
+
+function fullAddress(t) {
+  const street = [t["addr:unit"] && `${t["addr:unit"]}/`, t["addr:housenumber"], t["addr:street"]].filter(Boolean).join(" ").replace("/ ", "/");
+  const place = [t["addr:suburb"] || t["addr:city"] || t["addr:place"], t["addr:state"] || "NSW", t["addr:postcode"]].filter(Boolean).join(" ");
+  return t["addr:full"] || (street ? `${street}, ${place}` : "");
 }
 
 const clean = (v) => (v || "").toString().trim();
@@ -73,6 +101,7 @@ function toLead(el) {
     suburb: clean(t["addr:suburb"] || t["addr:city"] || t["addr:place"]),
     address: [t["addr:housenumber"], t["addr:street"]].filter(Boolean).join(" "),
     postcode: clean(t["addr:postcode"]),
+    full_address: fullAddress(t),
     phone: clean(t.phone || t["contact:phone"]),
     website,
     domain: domainOf(website),
@@ -80,6 +109,7 @@ function toLead(el) {
     facebook: clean(t["contact:facebook"] || t.facebook),
     instagram: clean(t["contact:instagram"] || t.instagram),
     hours: clean(t.opening_hours),
+    takes_reservations: clean(t.reservation),
     lat: el.lat ?? el.center?.lat,
     lon: el.lon ?? el.center?.lon,
     source: "openstreetmap",
