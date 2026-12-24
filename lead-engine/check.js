@@ -7,7 +7,7 @@ const fs = require("fs");
 const path = require("path");
 
 const DIR = __dirname;
-const CONCURRENCY = 6;
+const CONCURRENCY = 12;
 const TIMEOUT_MS = 12000;
 const PAGES = ["", "/contact", "/contact-us", "/about"];
 const UA = "Mozilla/5.0 (compatible; local-business-check/0.1)";
@@ -100,8 +100,15 @@ async function checkLead(lead) {
   r.https = home.finalUrl.startsWith("https://") ? "yes" : "no";
   const origin = new URL(home.finalUrl).origin;
   let html = home.html; r.pages_checked = 1;
-  for (const p of PAGES.slice(1)) {
-    const pg = await get(origin + p);
+  // Follow the site's own contact / about / booking links first, then fall back to common paths.
+  const linked = [...home.html.matchAll(/href=["']([^"'#]+)["'][^>]*>([\s\S]{0,80}?)</gi)]
+    .filter(([, href, text]) => /contact|about|book|appointment|reserv|find us|location/i.test(href + " " + text))
+    .map(([, href]) => { try { return new URL(href, home.finalUrl); } catch { return null; } })
+    .filter((u) => u && u.origin === origin && !/\.(pdf|jpg|png)$/i.test(u.pathname))
+    .map((u) => u.href);
+  const pages = [...new Set([...linked, ...PAGES.slice(1).map((p) => origin + p)])].slice(0, 4);
+  for (const p of pages) {
+    const pg = await get(p);
     if (pg.ok && pg.html) { html += "\n" + pg.html; r.pages_checked++; }
   }
   if (html.length < 500) r.site_status = "live (almost empty page)";

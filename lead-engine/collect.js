@@ -13,42 +13,14 @@ const ENDPOINTS = (process.env.OVERPASS_URL ? [process.env.OVERPASS_URL] : []).c
 ]);
 const OUT = __dirname;
 
-// Areas: local government areas around Newcastle NSW.
-const AREAS = ["City of Newcastle", "City of Lake Macquarie", "City of Maitland", "Port Stephens Council"];
+// Areas and niches come from config.json (the rulebook for this run).
+const CFG = JSON.parse(fs.readFileSync(path.join(__dirname, "config.json"), "utf8"));
+const AREAS = CFG.areas;
+const NICHES = Object.fromEntries(Object.entries(CFG.niches).map(([k, v]) => [k, v.osm]));
 
-// Niches -> OpenStreetMap tags that identify them.
-const NICHES = {
-  "barber-salon": [
-    '["shop"="hairdresser"]',
-    '["shop"="beauty"]',
-    '["shop"="hairdresser_supply"]',
-  ],
-  "allied-health": [
-    '["healthcare"="physiotherapist"]',
-    '["healthcare"="podiatrist"]',
-    '["healthcare"="psychotherapist"]',
-    '["healthcare"="occupational_therapist"]',
-    '["healthcare"="alternative"]',          // chiro, osteo, acupuncture etc.
-    '["healthcare:speciality"~"chiropract|osteopath"]',
-    '["shop"="massage"]',
-    '["amenity"="clinic"]["healthcare:speciality"~"physio|chiro|osteo|podiat|massage"]',
-  ],
-  "restaurant": [
-    '["amenity"="restaurant"]',
-  ],
-  "other-appointments": [
-    '["amenity"="dentist"]',
-    '["healthcare"="dentist"]',
-    '["amenity"="veterinary"]',
-    '["shop"="pet_grooming"]',
-    '["shop"="tattoo"]',
-    '["shop"="optician"]',
-    '["amenity"="driving_school"]',
-  ],
-};
-
-function buildQuery(area, tags) {
-  return `[out:json][timeout:90];\narea["name"="${area}"]["boundary"="administrative"]->.a;\n(\n${tags.map((x) => `nwr${x}(area.a);`).join("\n")}\n);\nout center tags;`;
+function buildQuery(bbox, tags) {
+  const [w, s, e, n] = bbox;
+  return `[out:json][timeout:90];\n(\n${tags.map((x) => `nwr${x}(${s},${w},${n},${e});`).join("\n")}\n);\nout center tags;`;
 }
 
 async function runQuery(q) {
@@ -126,6 +98,7 @@ function toLead(el) {
     takes_reservations: clean(t.reservation),
     lat: el.lat ?? el.center?.lat,
     lon: el.lon ?? el.center?.lon,
+    area: el._area || "",
     source: "openstreetmap",
     status: "new",
   };
@@ -164,9 +137,10 @@ function summary(leads) {
 
 (async () => {
   const elements = [];
-  for (const area of AREAS)
+  for (const [area, { bbox }] of Object.entries(AREAS))
     for (const [niche, tags] of Object.entries(NICHES)) {
-      const got = await runQuery(buildQuery(area, tags));
+      const got = await runQuery(buildQuery(bbox, tags));
+      got.forEach((g) => (g._area = area));
       console.log(`  ${area} / ${niche}: ${got.length}`);
       elements.push(...got);
     }

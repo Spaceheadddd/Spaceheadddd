@@ -1,0 +1,30 @@
+{
+  "_about": "Rulebook for one lead-engine run: which areas and which kinds of business. Copy this file to run the engine for another city or another set of niches.",
+  "areas": {
+    "Newcastle":      { "bbox": [151.60, -33.00, 151.82, -32.82] },
+    "Lake Macquarie": { "bbox": [151.45, -33.20, 151.72, -32.85] },
+    "Maitland":       { "bbox": [151.45, -32.85, 151.70, -32.60] },
+    "Port Stephens":  { "bbox": [151.75, -32.85, 152.25, -32.55] }
+  },
+  "niches": {
+    "barber-salon": {
+      "osm": ["[\"shop\"=\"hairdresser\"]", "[\"shop\"=\"beauty\"]"],
+      "overture": ["hair_salon", "barber", "beauty_salon", "nail_salon", "eyelash_service", "waxing", "day_spa", "skin_care", "laser_hair_removal", "tanning_salon", "personal_or_beauty_service"]
+    },
+    "allied-health": {
+      "osm": ["[\"healthcare\"=\"physiotherapist\"]", "[\"healthcare\"=\"podiatrist\"]", "[\"healthcare\"=\"psychotherapist\"]", "[\"healthcare\"=\"occupational_therapist\"]", "[\"healthcare\"=\"alternative\"]", "[\"shop\"=\"massage\"]"],
+      "overture": ["physical_therapy", "physical_medicine_and_rehabilitation", "chiropractic", "osteopathic_medicine", "podiatry", "massage_therapy", "psychology", "psychotherapy", "occupational_therapy", "speech_therapist", "acupuncture", "dietitian", "myotherapy"]
+    },
+    "restaurant": {
+      "osm": ["[\"amenity\"=\"restaurant\"]"],
+      "overture_suffix": "_restaurant",
+      "overture": ["restaurant"],
+      "overture_exclude": ["fast_food_restaurant", "fish_and_chips_restaurant", "doner_kebab_restaurant", "chicken_restaurant", "burger_restaurant", "pizza_restaurant"]
+    },
+    "other-appointments": {
+      "osm": ["[\"amenity\"=\"dentist\"]", "[\"amenity\"=\"veterinary\"]", "[\"shop\"=\"pet_grooming\"]", "[\"shop\"=\"tattoo\"]", "[\"shop\"=\"optician\"]", "[\"amenity\"=\"driving_school\"]"],
+      "overture": ["dental_clinic", "general_dentistry", "cosmetic_dentistry", "orthodontist", "veterinarian", "pet_groomer", "tattoo_and_piercing", "optometry", "driving_school"]
+    }
+  },
+  "chains": "just cuts|price attack|hairhouse|rodney wayne|toni ?& ?guy|kmart|priceline|specsavers|opsm|bupa|national dental care|pacific smiles|maven dental|mcdonald|kfc|domino|hungry jack|subway|nando|guzman|grill'?d|zambrero|sushi train|vet hq|greencross|petbarn|lone star|outback|hog'?s breath|sizzler|rashays|laser clinics|siren|bendon"
+}

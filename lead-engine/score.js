@@ -8,7 +8,8 @@ const path = require("path");
 const DIR = __dirname;
 const leads = JSON.parse(fs.readFileSync(path.join(DIR, "leads.json"), "utf8"));
 
-const CHAINS = /\b(just cuts|price attack|hairhouse|rodney wayne|toni ?& ?guy|kmart|priceline|specsavers|opsm|bupa|national dental care|pacific smiles|maven dental|mcdonald|kfc|domino|hungry jack|subway|nando|guzman|grill'?d|zambrero|sushi train|vet hq|greencross|petbarn|lone star|outback|hog'?s breath|sizzler|rashays)\b/i;
+const CFG = JSON.parse(fs.readFileSync(path.join(__dirname, "config.json"), "utf8"));
+const CHAINS = new RegExp(`\\b(${CFG.chains})\\b`, "i");
 const BOOKING_NICHES = new Set(["barber-salon", "allied-health", "other-appointments"]);
 
 function score(l) {
