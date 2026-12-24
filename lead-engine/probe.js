@@ -33,7 +33,7 @@ for (const l of leads) {
   const j = results.get(key);
   if (!j || j.failed) { Object.assign(l, { site_status: "unreachable", http_status: "" }); continue; }
   const code = j.status_code || 0;
-  let status = code >= 200 && code < 400 ? "live" : `down (${code})`;
+  let status = code >= 200 && code < 400 ? "live" : [401, 403, 429].includes(code) ? "live (blocks automated checks)" : `down (${code})`;
   if (status === "live" && isParked(j.title)) status = "parked / placeholder";
   Object.assign(l, {
     site_status: status,

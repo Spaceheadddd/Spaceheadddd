@@ -89,7 +89,11 @@ async function checkLead(lead) {
   if (!home.ok && base.startsWith("https://")) { const alt = await get(base.replace("https://", "http://")); if (alt.ok) home = alt; }
   r.http_status = home.status || home.error || "";
   r.response_ms = home.ms;
-  if (!home.ok) { r.site_status = home.status ? `down (${home.status})` : `unreachable (${home.error})`; return { ...lead, ...r }; }
+  if (!home.ok) {
+    r.site_status = lead.site_status || (home.status ? `down (${home.status})` : `unreachable (${home.error})`);
+    if ([401, 403, 429].includes(home.status)) r.site_status = "live (blocks automated checks)";
+    return { ...lead, ...r };
+  }
 
   r.site_status = lead.site_status || "live";
   r.final_url = home.finalUrl;

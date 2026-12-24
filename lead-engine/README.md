@@ -49,8 +49,27 @@ node check.js
 ```
 Creates `leads-checked.csv`, `leads-checked.json` and `check-summary.txt`.
 
-## Next steps (not built yet)
-1. **Score:** rank each lead 0–100 on how good a fit it is.
-2. **Tracker + emails:** Google Sheet and automatic, legal outreach.
+## Run everything at once
+```
+node run.js                 # collect -> probe -> check -> verify -> score -> drafts
+node run.js --skip-collect  # reuse leads.json
+```
 
-See section 23 of `ai-receptionist/HANDOVER.md` for the full design.
+| Step | Script | Tool | What it adds |
+|---|---|---|---|
+| 1 | `collect.js` | OpenStreetMap / Overpass | Businesses, address, phone, website |
+| 2 | `probe.js` | **httpx** + wappalyzergo | Live / down / parked / blocks bots, https, tech used |
+| 3 | `check.js` | Ours | Public emails, shop address from the site, chat and booking tools |
+| 4 | `verify.js` | DNS / Google DNS-over-HTTPS | Email domain can receive mail |
+| 5 | `score.js` | Ours | Score 0-100, band A/B/C, pitch angle, `tracker.csv`, `report.txt` |
+| 6 | `drafts.js` | Ours | Personal first emails in `outreach.csv`. **Sends nothing.** |
+
+httpx: install from https://github.com/projectdiscovery/httpx (`go install github.com/projectdiscovery/httpx/cmd/httpx@latest`).
+
+Output files contain business contact details and are kept out of git (`.gitignore`).
+
+See `SOURCES.md` (every tool and source, with links and commercial-use notes) and `MARKETING.md` ($0 growth plan).
+
+## Next steps (not built yet)
+1. Add Google Places API to fill missing websites and phones (OpenStreetMap lists a website for only ~16% of businesses).
+2. Personal demo pages per lead, and the email sender + reply tracker.

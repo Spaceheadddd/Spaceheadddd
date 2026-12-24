@@ -3,6 +3,7 @@
 // Usage: node score.js  (reads and writes leads.json, writes tracker.csv + report.txt)
 
 const fs = require("fs");
+const realTool = (s) => (s || "").split("; ").find((x) => x && !/mentioned/.test(x)) || "";
 const path = require("path");
 const DIR = __dirname;
 const leads = JSON.parse(fs.readFileSync(path.join(DIR, "leads.json"), "utf8"));
@@ -37,8 +38,8 @@ function pitch(l) {
   const live = (l.site_status || "").startsWith("live");
   if (!l.website) return "No website listed: offer a simple site with online booking and a chat assistant.";
   if (!live) return "Website looks down or parked: offer to rebuild and host it, with booking built in.";
-  if (l.chat_tool && !l.ai_tool) return `Keep ${l.chat_tool.split("; ")[0]}; we add a 24/7 AI assistant that answers and books after hours.`;
-  if (l.booking_tool) return `Keep ${l.booking_tool.split("; ")[0]}; we add an assistant that answers questions and sends people to your booking page.`;
+  if (realTool(l.chat_tool) && !l.ai_tool) return `Keep ${realTool(l.chat_tool)}; we add a 24/7 AI assistant that answers and books after hours.`;
+  if (realTool(l.booking_tool)) return `Keep ${realTool(l.booking_tool)}; we add an assistant that answers questions and sends people to your booking page.`;
   if (l.niche === "restaurant") return "Answer booking and function enquiries 24/7 and take table requests online.";
   return "No chat or online booking seen: never miss an enquiry again, with an AI assistant that books 24/7.";
 }
