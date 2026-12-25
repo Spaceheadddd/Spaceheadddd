@@ -21,6 +21,7 @@
 .form{display:flex;flex-direction:column;gap:6px;min-width:250px}.form input,.form select,.form textarea{padding:8px;border:1px solid #c9d1dc;border-radius:8px;font:inherit;font-size:15px}
 .slots{display:flex;flex-wrap:wrap;gap:5px}.slots button{padding:6px 8px;border:1px solid #c9d1dc;background:#fff;border-radius:8px}.slots button.on{background:#1f5f8b;color:#fff}
 .fgo{padding:9px;background:#1f5f8b;color:#fff;border:0;border-radius:8px;font-size:15px}.fmsg{font-size:13px;color:#a33}.fbar{display:flex;gap:6px;flex-wrap:wrap}.fbar button{padding:8px 10px;border:1px solid #1f5f8b;color:#1f5f8b;background:#fff;border-radius:16px}
+.embed .note{display:none}.ge-x{position:fixed;top:8px;right:10px;z-index:5;border:0;background:rgba(255,255,255,.2);color:#fff;font-size:22px;width:34px;height:34px;border-radius:50%;cursor:pointer}
 </style></head><body><div class="wrap">
 <header><h1 id="title">Receptionist</h1><p>AI receptionist demo, available 24/7</p></header>
 <div class="note" id="note">Sample business for testing. Test mode: no real emails, texts or payments.</div>
@@ -34,12 +35,18 @@ const add = (cls, text) => { const d = document.createElement("div"); d.classNam
   for (const part of String(text).split(/(https?:\/\/\S+)/)) { if (/^https?:/.test(part)) { const a = document.createElement("a"); a.href = part.replace(/[.,)]$/, ""); a.target = "_blank"; a.textContent = "Open link"; a.style.color = "inherit"; d.appendChild(a); } else d.appendChild(document.createTextNode(part)); }
   log.appendChild(d); log.scrollTop = 1e9; };
 const buttons = (opts) => { const w = document.createElement("div"); w.className = "chips"; w.style.padding = "0"; for (const o of opts) { const b = document.createElement("button"); b.textContent = o; b.onclick = () => { w.remove(); send(o); }; w.appendChild(b); } log.appendChild(w); log.scrollTop = 1e9; };
+const Q = new URLSearchParams(location.search), EMBED = Q.get("embed") === "1";
+if (EMBED) { // inside a business's website: compact, with a close button
+  document.documentElement.classList.add("embed");
+  const x = document.createElement("button"); x.textContent = "\u00d7"; x.setAttribute("aria-label", "Close chat"); x.className = "ge-x"; x.onclick = () => parent.postMessage("ge-close", "*");
+  document.body.appendChild(x);
+}
 fetch("/demo-info/" + tenant).then(r => r.json()).then(i => {
   document.getElementById("title").textContent = i.name; document.title = i.name + " - receptionist demo";
   if (i.from_website) document.getElementById("note").textContent = "Demo built from this business's public website to show what a receptionist could do for them. Not affiliated with or endorsed by the business. Nothing you type is sent to them.";
   fetch(`/c/${tenant}/history?visitor=${encodeURIComponent(email)}`).then(r => r.json()).then(past => {
     if (past.length) { for (const m of past) add(m.direction === "in" ? "me" : "ai", m.body); return; }
-    add("ai", `Hi, welcome to ${i.name.replace(/ \(demo\)$/, "")}! I'm the AI receptionist. Ask me anything about us, what we do and what it costs, or I can find you a time.`);
+    add("ai", Q.get("greet") || `Hi, welcome to ${i.name.replace(/ \(demo\)$/, "")}! I'm the AI receptionist. Ask me anything about us, what we do and what it costs, or I can find you a time.`);
   });
   const reset = document.createElement("button"); reset.textContent = "Start a new chat"; reset.onclick = () => { localStorage.removeItem("ge_visitor"); location.reload(); }; document.getElementById("chips").appendChild(reset);
   for (const q of ["What do you offer?", "What are your hours?", "Can I book an appointment?", "How much does it cost?"]) {

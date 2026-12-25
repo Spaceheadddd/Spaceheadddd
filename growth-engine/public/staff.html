@@ -83,9 +83,12 @@ const views = {
     $("#v").innerHTML = ps.length ? ps.map((p) => `<div class=card><div class=row><div><b>$${(p.amount_cents / 100).toFixed(2)}</b> ${esc(p.description)}<div class=muted>${esc(p.name || "")} &middot; ${esc(p.provider)}</div></div><span class="pill ${p.status}">${p.status}</span></div>${p.status !== "paid" ? `<a href="${esc(p.url)}" target=_blank>Open payment page (test)</a>` : ""}</div>`).join("") : `<p class=muted>No payments yet. Ask the AI for a voucher or deposit, or place an order.</p>`;
   },
   async chats() {
-    const s = await api("GET", "/v1/agent/summary");
+    const s = await api("GET", "/v1/agent/summary"), v = await api("GET", "/v1/value").catch(() => null);
+    const money = v ? `<div class="card"><h3 style="margin:0 0 6px">What the AI brought in (last 30 days)</h3><div style="font-size:28px;font-weight:700">$${v.total_value.toLocaleString()}</div>
+      <div class=muted>${v.return_x != null ? `${v.return_x}x what the service costs ($${v.plan_price}/month)` : ""}</div>
+      <div style="margin-top:8px">${v.bookings} bookings ($${v.booking_value})${v.after_hours_bookings ? `, ${v.after_hours_bookings} made after hours` : ""} &middot; ${v.orders} orders ($${v.order_value}) &middot; ${v.vouchers} vouchers ($${v.voucher_value}) &middot; ${v.enquiries} enquiries captured &middot; ${v.chats} chats</div></div>` : "";
     const list = (title, rows) => `<h4>${title}</h4>` + (rows.length ? rows.map((r) => `<div class=card><div class=muted>${esc(r.reason || r.action || "")}</div><b>Customer:</b> ${esc(r.inbound)}${r.reply ? `<br><b>AI:</b> ${esc(r.reply)}` : ""}</div>`).join("") : `<p class=muted>None.</p>`);
-    $("#v").innerHTML = `<div class=card>Decisions: ${s.decisions.map((d) => `${d.decision} ${d.n}`).join(", ") || "none yet"}<br>AI: ${s.ai.map((a) => `${a.provider} ${a.ok}/${a.calls} ok, ${a.avg_ms}ms`).join("; ") || "no calls"}</div>` + list("Waiting for a person", s.waiting_for_you) + list("Handed over", s.handovers) + list("Flagged (possible manipulation)", s.flagged) + list("Random spot check", s.spot_check);
+    $("#v").innerHTML = money + `<div class=card>Decisions: ${s.decisions.map((d) => `${d.decision} ${d.n}`).join(", ") || "none yet"}<br>AI: ${s.ai.map((a) => `${a.provider} ${a.ok}/${a.calls} ok, ${a.avg_ms}ms`).join("; ") || "no calls"}</div>` + list("Waiting for a person", s.waiting_for_you) + list("Handed over", s.handovers) + list("Flagged (possible manipulation)", s.flagged) + list("Random spot check", s.spot_check);
   },
   async tasks() {
     const ts = await api("GET", "/v1/tasks?limit=150");

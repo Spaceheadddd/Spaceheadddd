@@ -10,7 +10,7 @@ const RED_FLAGS = /\b(chest pain|can'?t breathe|difficulty breathing|unconscious
 const CLINICAL_ADVICE = /\b(diagnos\w*|what (is|'s) (wrong|causing)|what('?s| is) causing|is it (serious|broken|fractured|cancer)|should i (take|stop taking)|medicat\w*|prescri\w*|dosage|which (pill|tablet|drug)|numb(ness|ed)?|tingling)\b/i;
 const COMPLAINT = /\b(lawyer|legal action|sue|refund|chargeback|complain\w*|not happy|disgusted|ombudsman|rip ?off|scam)\b/i;
 const BOT_QUESTION = /\b(are you (a |an )?(bot|ai|robot|real person|human))\b/i;
-const CLAIMS_BOOKED = /you'?re (all )?(booked|confirmed)|booking (is )?confirmed|see you (then|on)/i;
+const CLAIMS_BOOKED = /you'?re (all )?(booked|confirmed)|booking (is )?confirmed|see you (then|on)|(i'?ve|i have) (got|put|pencilled|locked) you (down|in)|you'?re (locked|pencilled) in/i;
 const ACTIONS = ["collect_details", "none", "show_options", "offer_times", "book", "cancel", "reschedule", "pay", "order", "send_link", "handover"];
 
 const isClinic = (b) => /clinic|physio|podiat|chiro|osteo|dent|health|medical|psych|vet|rehab|physical/.test(b.niche || "");
@@ -236,7 +236,20 @@ function createAgent(db, engine, books, bookings, payments) {
       const up = bookings.upcoming(tenantId, contact.id);
       const nl = require("./bookings").nowLocal(book.booking.timezone);
       const todayLine = `Today is ${new Date(nl.date + "T12:00:00").toLocaleDateString("en-AU", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}, local time ${String(Math.floor(nl.minutes / 60)).padStart(2, "0")}:${String(nl.minutes % 60).padStart(2, "0")}. When you mention a time, use the day and date exactly as written in Free times.`;
-      facts = `${todayLine}\nFree times${asked && slots[0]?.start.startsWith(asked) ? " that day" : " this week"}: ${slots.map((s) => fmtShort(s.start)).join(", ") || "none - offer to take a booking request"}${reqLine}${svc}\nOpening hours: ${hrs}${up.length ? `\nThis customer's upcoming bookings: ${up.map((b) => `${b.service} ${fmtShort(b.start)} (${b.status})`).join("; ")}` : ""}\n${facts}`;
+      // How full the next week is, so the AI can steer people to quiet days and help fill the calendar.
+      let fillLine = "";
+      try {
+        const svc0 = Object.keys(book.booking.services)[0], days = [];
+        for (let i = 0; i < 8 && days.length < 6; i++) {
+          const d = new Date(nl.date + "T12:00:00"); d.setDate(d.getDate() + i); const ds = d.toISOString().slice(0, 10);
+          const free = new Set(bookings.availability(tenantId, { date: ds, service: svc0 }).map((s) => s.start)).size;
+          const taken = db.prepare("SELECT COUNT(*) n FROM bookings WHERE tenant_id = ? AND start LIKE ? AND status IN ('booked','pending')").get(tenantId, ds + "%").n;
+          if (free + taken) days.push({ ds, free, taken, label: d.toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short" }) });
+        }
+        const quiet = days.filter((d) => d.free > 0).sort((a, b) => a.taken / (a.free + a.taken) - b.taken / (b.free + b.taken)).slice(0, 2);
+        if (quiet.length) fillLine = `\nHow full we are (help fill the calendar): ${days.map((d) => `${d.label} ${Math.round((100 * d.taken) / (d.free + d.taken))}% booked`).join(", ")}. Quietest: ${quiet.map((d) => d.label).join(" and ")}. When the customer is flexible, suggest the quietest good times first; when they want a specific time, give them that.`;
+      } catch {}
+      facts = `${todayLine}${fillLine}\nFree times${asked && slots[0]?.start.startsWith(asked) ? " that day" : " this week"}: ${slots.map((s) => fmtShort(s.start)).join(", ") || "none - offer to take a booking request"}${reqLine}${svc}\nOpening hours: ${hrs}${up.length ? `\nThis customer's upcoming bookings: ${up.map((b) => `${b.service} ${fmtShort(b.start)} (${b.status})`).join("; ")}` : ""}\n${facts}`;
     }
 
     // The whole chat as one labelled transcript: smaller models keep track of who is who far better this way.
@@ -378,7 +391,10 @@ function createAgent(db, engine, books, bookings, payments) {
         if (reply && /\b(name|mobile|number|phone|email|fund|cover)\b/i.test(reply) && !CLAIMS_BOOKED.test(reply)) return finish("sent", reply, "collect_details", out.confidence, `waiting for: ${missing.join(", ")}`, provider);
         return finish("sent", `${lead}To lock in ${data.pending_booking.time || "that"}${data.pending_booking.service ? ` for ${data.pending_booking.service}` : ""}, can I grab ${ask}?`, "collect_details", out.confidence, `waiting for: ${missing.join(", ")}`, provider);
       }
-      if (!inbound.some((m) => /\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b|\d{1,2}(:\d{2})?\s?(am|pm)|tomorrow|today|tonight/i.test(require("./bookings").unshort(m))))
+      // The time must come from the customer, or be one they picked from times we offered ("the first one", "that works").
+      const lastOffer = [...turns].reverse().find((x) => x.direction === "out")?.body || "";
+      const pickedOffered = out.time && /(\d{1,2}(:\d{2})?\s?(am|pm))/i.test(lastOffer) && /\b(first|second|third|last|that|this|those|either|the (one|earlier|later)|works|sounds good|perfect|yes|yep|sure|ok(ay)?|great|lock)\b/i.test(text);
+      if (!pickedOffered && !inbound.some((m) => /\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b|\d{1,2}(:\d{2})?\s?(am|pm)|tomorrow|today|tonight/i.test(require("./bookings").unshort(m))))
         return finish("sent", "What day and time would suit you best?", "offer_times", out.confidence, "booking without a day/time from the customer", provider);
       if (calendar) {
         const when = whenFrom();
@@ -387,7 +403,10 @@ function createAgent(db, engine, books, bookings, payments) {
         const svcId = Object.keys(svcs).find((k) => norm(out.service) && (norm(out.service).includes(norm(svcs[k].name)) || norm(svcs[k].name).includes(norm(out.service))))
           || Object.keys(svcs).find((k) => inbound.some((m) => norm(m).includes(norm(svcs[k].name)))) || Object.keys(svcs)[0];
         try {
-          const wanted = book.booking.staff.find((s) => new RegExp(`\\b${s.name.split(" ")[0]}\\b`, "i").test(text));
+          // Who: the person the customer named, or else the one we recommended in our last reply (if only one was named), if they're free.
+          const named = (s) => new RegExp(`\\b${s.name.split(" ")[0]}\\b`, "i");
+          const recommended = book.booking.staff.filter((s) => named(s).test(lastOffer));
+          const wanted = book.booking.staff.find((s) => named(s).test(text)) || (recommended.length === 1 && bookings.availability(tenantId, { date: when.date, service: svcId }).some((x) => x.start === `${when.date}T${when.time}` && x.staff_name === recommended[0].name) ? recommended[0] : undefined);
           const b = await bookings.create(tenantId, { contact: { email: contact.email, name: contact.name }, service: svcId, start: `${when.date}T${when.time}`, staff: wanted?.id, source: "agent", notes: (cdata().abuse || []).length || (cdata().suspensions || []).length ? "Flag: was rude in chat recently, see chat history" : "" });
           { const d = JSON.parse(contact.data || "{}"); if (d.pending_booking) { delete d.pending_booking; db.prepare("UPDATE contacts SET data = ? WHERE id = ?").run(JSON.stringify(d), contact.id); contact.data = JSON.stringify(d); } }
           let extra = "", pay = null;

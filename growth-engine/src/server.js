@@ -44,7 +44,12 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
     h.set("X-Content-Type-Options", "nosniff"); h.set("X-Frame-Options", "DENY"); h.set("Referrer-Policy", "no-referrer");
     h.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"); h.set("Cross-Origin-Opener-Policy", "same-origin");
     if ((c.req.header("x-forwarded-proto") || new URL(c.req.url).protocol.replace(":", "")) === "https") h.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
-    if ((h.get("content-type") || "").includes("text/html")) h.set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'");
+    // The chat page may be embedded (widget) on the business's own site: allowed sites come from the rulebook (widget.domains), any site in test mode.
+    const embed = /^\/demo\//.test(new URL(c.req.url).pathname) && new URL(c.req.url).searchParams.get("embed") === "1";
+    const tb = embed ? books[new URL(c.req.url).pathname.split("/")[2]] : null;
+    const ancestors = embed ? ((tb?.widget?.domains || []).map((d) => "https://" + d).join(" ") || (globalMode() === "live" ? "'none'" : "*")) : "'none'";
+    if (embed) h.delete("X-Frame-Options");
+    if ((h.get("content-type") || "").includes("text/html")) h.set("Content-Security-Policy", `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors ${ancestors}; base-uri 'none'; form-action 'self'; object-src 'none'`);
     h.delete("X-Powered-By");
   });
   // Request size cap (stripe webhooks and chat messages are far smaller).
@@ -145,8 +150,24 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
 <p style="color:#5e6468;font-size:14px">Sample businesses only. Test mode: no real emails, texts or payments. Emails appear in the staff screen's Outbox.</p>
 ${publicTenants().map((b) => `<div style="background:#fff;border:1px solid #e3e7ee;border-radius:12px;padding:12px 14px;margin:10px 0"><b>${b.name}</b><br><span style="color:#5e6468;font-size:13px">${b.niche}${b.calendar ? " &middot; calendar" : ""}${b.ordering ? " &middot; orders" : ""}</span><br>${b.chat ? `<a href="/demo/${b.id}">Chat as a customer</a> &middot; ` : ""}<a href="/staff#${b.id}">Staff screen</a></div>`).join("")}
 <p style="color:#5e6468;font-size:13px">Staff login: manager@demo.test with the test password.</p></body>`));
+  // Is the business open right now (from its booking hours)? null when unknown.
+  function openNow(b) {
+    const hrs = b.booking?.hours; if (!hrs) return null;
+    const nl = require("./bookings").nowLocal(b.booking.timezone), day = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][new Date(nl.date + "T12:00:00").getDay()];
+    const h = hrs[day]; if (!h || /closed/i.test(h)) return false;
+    const m = /(\d{1,2})(?::(\d\d))?\s*(am|pm)?\s*-\s*(\d{1,2})(?::(\d\d))?\s*(am|pm)?/i.exec(h); if (!m) return null;
+    const to = (H, M, ap, end) => ((+H % 12) + (/pm/i.test(ap || "") || (!ap && (end || +H < 7)) ? 12 : 0)) * 60 + (+M || 0);
+    return nl.minutes >= to(m[1], m[2], m[3]) && nl.minutes < to(m[4], m[5], m[6], true);
+  }
+  // A pretend business web page with the widget on it, to see how it behaves on a real site.
+  app.get("/site/:tenant", (c) => { const b = books[c.req.param("tenant")]; if (!b?.agents || b.private_demo) return c.text("not found", 404);
+    const svc = Object.values(b.booking?.services || {}).slice(0, 4).map((s) => `<li>${H(s.name)}${s.price ? ` - $${s.price}` : ""}</li>`).join("");
+    return c.html(`<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>${H(b.name)}</title><style>body{font:17px/1.6 system-ui;margin:0;color:#222}header{background:#24313f;color:#fff;padding:28px 20px}main{max-width:720px;margin:auto;padding:20px}.tag{background:#fff3c4;padding:8px 12px;font-size:13px}</style>
+<div class=tag>Sample website to show the chat widget. Test mode.</div><header><b>${H(b.name)}</b></header><main><h1>${H(c.req.query("page") || "Our services")}</h1><p>${H(b.about?.what || "Welcome.")}</p><ul>${svc}</ul>${"<p>" + H(b.about?.why || "") + "</p>"}${"<p style='color:#999'>More about us below.</p>".repeat(1)}<div style="height:1400px"></div></main>
+<script src="/widget.js" data-business="${H(b.tenant)}" async></script>`); });
+  app.get("/widget.js", (c) => c.body(require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "widget.js"), "utf8"), 200, { "content-type": "application/javascript; charset=utf-8", "cache-control": "public, max-age=300", "access-control-allow-origin": "*" }));
   app.get("/demo/:tenant", (c) => (books[c.req.param("tenant")]?.agents ? c.html(demoHtml) : c.text("No demo for this business", 404)));
-  app.get("/demo-info/:tenant", (c) => { const b = books[c.req.param("tenant")]; return b ? c.json({ name: b.name, niche: b.niche, from_website: !!b.private_demo, tagline: b.about?.tagline || null }) : c.json({ error: "not found" }, 404); });
+  app.get("/demo-info/:tenant", (c) => { const b = books[c.req.param("tenant")]; return b ? c.json({ open_now: openNow(b), name: b.name, niche: b.niche, from_website: !!b.private_demo, tagline: b.about?.tagline || null }) : c.json({ error: "not found" }, 404); });
 
   // Public online booking (website / booking page): see free times, book.
   // Plain booking form (no AI). Always open, including for customers whose chat is suspended.
@@ -287,6 +308,24 @@ ${publicTenants().map((b) => `<div style="background:#fff;border:1px solid #e3e7
   app.get("/v1/menu", (c) => { const b = books[c.get("tenant")]; return c.json(b.catalog || (b.booking ? { categories: [{ name: "Services", items: Object.entries(b.booking.services).map(([id, s]) => ({ id, ...s })) }] } : null)); });
   app.post("/v1/walkins", async (c) => c.json(await bookings.walkIn(c.get("tenant"), await c.req.json()), 201));
   // Orders (restaurants): list and move through received -> preparing -> ready -> collected/delivered.
+  // What the AI earned the business (last 30 days) versus what the service costs them.
+  app.get("/v1/value", (c) => {
+    const tn = c.get("tenant"), b = books[tn], since = new Date(Date.now() - 30 * 86400e3).toISOString().slice(0, 19).replace("T", " ");
+    const svc = b.booking?.services || {};
+    const bk = db.prepare("SELECT service, start, created_at FROM bookings WHERE tenant_id = ? AND source = 'agent' AND status IN ('booked','pending','completed','arrived') AND created_at >= ?").all(tn, since);
+    const bookingValue = bk.reduce((s, x) => s + (Number(svc[x.service]?.price) || 0), 0);
+    const ords = db.prepare("SELECT COALESCE(SUM(total_cents),0) v, COUNT(*) n FROM orders WHERE tenant_id = ? AND status != 'cancelled' AND created_at >= ?").get(tn, since);
+    const pays = db.prepare("SELECT COALESCE(SUM(amount_cents),0) v, COUNT(*) n FROM payments WHERE tenant_id = ? AND status = 'paid' AND booking_id IS NULL AND created_at >= ?").get(tn, since);
+    const hrs = b.booking?.hours || {};
+    const afterHours = bk.filter((x) => { const d = new Date(x.created_at.replace(" ", "T") + "Z"); const local = new Date(d.toLocaleString("en-US", { timeZone: b.booking?.timezone || "Australia/Sydney" }));
+      const h = hrs[["sun", "mon", "tue", "wed", "thu", "fri", "sat"][local.getDay()]]; const m = /(\d{1,2})(?::(\d\d))?\s*(am|pm)?\s*-\s*(\d{1,2})(?::(\d\d))?\s*(am|pm)?/i.exec(h || "");
+      if (!m) return true; const to = (H, M, ap) => ((+H % 12) + (/pm/i.test(ap || "") || (!ap && +H < 8) ? 12 : 0)) * 60 + (+M || 0);
+      const now = local.getHours() * 60 + local.getMinutes(); return now < to(m[1], m[2], m[3]) || now > to(m[4], m[5], m[6] || "pm"); }).length;
+    const enquiries = db.prepare("SELECT COUNT(*) n FROM tasks WHERE tenant_id = ? AND type = 'enquiry.reply' AND created_at >= ?").get(tn, since)?.n || 0;
+    const chats = db.prepare("SELECT COUNT(DISTINCT contact_id) n FROM agent_log WHERE tenant_id = ? AND at >= ?").get(tn, since)?.n || 0;
+    const total = bookingValue + ords.v / 100 + pays.v / 100, price = Number(b.plan?.price) || 199;
+    return c.json({ days: 30, chats, bookings: bk.length, booking_value: bookingValue, after_hours_bookings: afterHours, orders: ords.n, order_value: ords.v / 100, vouchers: pays.n, voucher_value: pays.v / 100, enquiries, total_value: Math.round(total), plan_price: price, return_x: price ? Math.round((total / price) * 10) / 10 : null });
+  });
   app.get("/v1/orders", (c) => c.json(db.prepare("SELECT o.*, k.name, k.phone, k.email FROM orders o LEFT JOIN contacts k ON k.id = o.contact_id WHERE o.tenant_id = ? ORDER BY o.created_at DESC LIMIT 100").all(c.get("tenant")).map((o) => ({ ...o, items: JSON.parse(o.items || "[]") }))));
   app.patch("/v1/orders/:id", async (c) => {
     const { status } = z.object({ status: z.enum(["received", "preparing", "ready", "collected", "delivered", "cancelled"]) }).parse(await c.req.json());

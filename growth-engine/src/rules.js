@@ -55,6 +55,7 @@ const Rulebook = z.object({
   }).optional(),
   catalog: z.any().optional(),          // menu: { sample, currency, categories: [{ name, items: [{ id, name, price|price_from, minutes, description, benefits, options, deposit }] }] }
   catalog_file: z.string().optional(),  // or load the business's own JSON/CSV
+  widget: z.object({ domains: z.array(z.string()).default([]), colour: z.string().optional() }).optional(), // sites allowed to embed the chat
   faqs: z.array(z.object({ q: z.string(), a: z.string() })).default([]),
   // Who we are: used for welcomes and "tell me about you" questions.
   about: z.object({ tagline: z.string().optional(), who: z.string().optional(), what: z.string().optional(), why: z.string().optional(), team: z.string().optional(),
