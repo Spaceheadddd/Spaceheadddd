@@ -1,7 +1,7 @@
 // AI layer: one interface, many providers. Order per tenant: their own key -> Workers AI free -> Gemini free -> pause.
 // Most providers speak the OpenAI chat format, so one adapter covers OpenAI, Gemini, Workers AI, Groq, OpenRouter and Ollama.
 const PROVIDERS = {
-  "workers-ai": { url: () => `https://api.cloudflare.com/client/v4/accounts/${process.env.CF_ACCOUNT_ID}/ai/v1/chat/completions`, key: () => process.env.CF_API_TOKEN, model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
+  "workers-ai": { url: () => `https://api.cloudflare.com/client/v4/accounts/${process.env.CF_ACCOUNT_ID}/ai/v1/chat/completions`, key: () => process.env.CF_API_TOKEN, model: process.env.WORKERS_AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast" },
   "gemini":     { url: () => "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", key: () => process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite" },
   "openai":     { url: () => "https://api.openai.com/v1/chat/completions", key: () => process.env.OPENAI_API_KEY, model: "gpt-4.1-mini" },
   "groq":       { url: () => "https://api.groq.com/openai/v1/chat/completions", key: () => process.env.GROQ_API_KEY, model: "llama-3.3-70b-versatile" },
