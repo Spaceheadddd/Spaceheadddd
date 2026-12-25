@@ -227,6 +227,12 @@ function createAgent(db, engine, books, bookings, payments) {
 
     let reply = out.reply, action = out.action;
     if (/^(i'?ll take|i'?d like (to order|the)|can i get|yes,? i'?d like)/i.test(reply.trim())) reply = "Lovely choice. Anything else, or is that everything?";
+    // Clear manage intents are decided by code, not left to the model.
+    if (calendar && !["handover"].includes(action)) {
+      const up = bookings.upcoming(tenantId, contact.id);
+      if (up.length && /\b(cancel|can'?t make it|won'?t make it|call it off)\b/i.test(text) && !/\b(policy|fee|how (do|does)|what if)\b/i.test(text)) action = "cancel";
+      else if (up.length && /\b(move|reschedule|change|swap|push( it)? back|bring( it)? forward)\b/i.test(text) && bookings.parseWhen(tenantId, text)) { action = "reschedule"; out.time ||= text; }
+    }
     const recentText = turns.filter((m) => m.direction === "in").slice(-4).map((m) => m.body).join(" ");
     const orderTalk = book.ordering && (Array.isArray(out.items) && out.items.length || /\b(pick ?up|takeaway|take away|deliver\w*|order)\b/i.test(text + " " + recentText));
     const hasItems = Array.isArray(out.items) && out.items.length > 0;
