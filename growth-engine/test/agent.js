@@ -52,9 +52,9 @@ let pass = 0; const ok = (n) => { pass++; console.log("  PASS", n); };
   // 5. No AI available -> held for you, never sent unchecked
   process.env.AI_FORCE = "workers-ai"; // no CF key here
   const r5 = await agent.handleMessage("demo-barber", { contact: { email: "y@test.invalid" }, text: "Any times Saturday?" });
-  assert.equal(r5.decision, "held_for_approval"); assert.equal(r5.reply, null);
+  assert.equal(r5.action, "none"); assert.match(r5.reply, /swamped/); assert.deepEqual(r5.forms, ["booking", "enquiry"]);
   process.env.AI_FORCE = "mock";
-  ok("AI provider down: message held, nothing sent");
+  ok("AI provider down: fixed safe reply with booking/enquiry forms, nothing AI-written sent");
 
   // 6. Monitoring summary
   const s = agent.summary("demo-barber");

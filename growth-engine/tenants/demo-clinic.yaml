@@ -12,6 +12,7 @@ billing:
   workcover: "WorkCover and CTP claims accepted with a claim number"
   oshc: "International students: OSHC (Overseas Student Health Cover, e.g. Bupa, Allianz, Medibank, nib OSHC) covers doctor and hospital costs but usually NOT physio, unless the student also bought extras cover. Most students pay themselves; we give an itemised receipt in case their policy does cover it. They can check in their fund's app or by calling them."
   student: "Student rate: $10 off with a valid student card (sample)"
+  rebate_check: "We can't see anyone's fund account online, but at reception we can run a HICAPS quote with your fund card before the session, which shows your exact rebate and gap. You can also check in your fund's app."
 policies: { cancellation: "Please give 24 hours notice.", parking: "Free parking out the front" }
 booking:
   hours: { mon: "07:00-18:00", tue: "07:00-18:00", wed: "07:00-18:00", thu: "07:00-19:00", fri: "07:00-17:00", sat: "08:00-12:00", sun: closed }
