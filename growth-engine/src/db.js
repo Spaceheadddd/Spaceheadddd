@@ -23,6 +23,7 @@ function open(file = process.env.DB_FILE || "engine.db") {
     CREATE TABLE IF NOT EXISTS webhooks (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT NOT NULL, url TEXT, secret TEXT, events TEXT DEFAULT '["*"]');
   `);
   try { db.exec("ALTER TABLE messages ADD COLUMN direction TEXT DEFAULT 'out'"); } catch {}
+  try { db.exec("ALTER TABLE agent_log ADD COLUMN agent TEXT"); } catch {}
   return db;
 }
 

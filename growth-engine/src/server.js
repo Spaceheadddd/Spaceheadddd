@@ -43,12 +43,17 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
   });
 
   // Public chat endpoint for the website widget (tenant in URL). The agent replies within its limits.
-  const Chat = z.object({ email: z.string().email(), name: z.string().max(120).optional(), text: z.string().min(1).max(2000) });
+  const Chat = z.object({ email: z.string().email(), name: z.string().max(120).optional(), text: z.string().min(1).max(2000), agent: z.string().optional() });
   app.post("/c/:tenant", async (c) => {
     const m = Chat.parse(await c.req.json());
-    const r = await agent.handleMessage(c.req.param("tenant"), { contact: { email: m.email, name: m.name }, text: m.text });
+    const r = await agent.handleMessage(c.req.param("tenant"), { contact: { email: m.email, name: m.name }, text: m.text, agent: m.agent });
     return c.json({ reply: r.reply || "Thanks, a team member will get back to you shortly.", decision: r.decision });
   });
+
+  // Demo receptionist pages (one per business built from its website).
+  const demoHtml = require("fs").readFileSync(path.join(__dirname, "..", "public", "demo.html"), "utf8");
+  app.get("/demo/:tenant", (c) => (books[c.req.param("tenant")]?.agents ? c.html(demoHtml) : c.text("No demo for this business", 404)));
+  app.get("/demo-info/:tenant", (c) => { const b = books[c.req.param("tenant")]; return b ? c.json({ name: b.name, niche: b.niche }) : c.json({ error: "not found" }, 404); });
 
   // Unsubscribe link target.
   app.get("/u/:tenant/:contact", (c) => {
@@ -103,7 +108,7 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
     });
   });
 
-  const Msg = z.object({ contact: z.object({ email: z.string().email(), name: z.string().optional() }), text: z.string().min(1).max(4000), channel: z.string().default("chat") });
+  const Msg = z.object({ contact: z.object({ email: z.string().email(), name: z.string().optional() }), text: z.string().min(1).max(4000), channel: z.string().default("chat"), agent: z.string().optional() });
   app.post("/v1/messages", async (c) => c.json(await agent.handleMessage(c.get("tenant"), Msg.parse(await c.req.json()))));
   app.get("/v1/agent/summary", (c) => c.json(agent.summary(c.get("tenant"))));
   app.post("/v1/agent/simulate", async (c) => {

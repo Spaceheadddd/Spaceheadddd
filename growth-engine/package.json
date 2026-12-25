@@ -5,7 +5,7 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node --no-warnings src/server.js",
-    "test": "node --no-warnings test/e2e.js && node --no-warnings test/agent.js"
+    "test": "node --no-warnings test/e2e.js && node --no-warnings test/agent.js && node --no-warnings test/demo.js"
   },
   "keywords": [],
   "author": "",

@@ -67,14 +67,43 @@ function mockReply(messages) {
   }
   // sales agent
   const j = (reply, action = "none", confidence = 0.9, extra = {}) => JSON.stringify({ reply, action, confidence, ...extra });
+  // Grounded answers from the business facts (offline stand-in for a real model in demos and tests)
+  const facts = (/Facts about the business:\n([\s\S]*?)\n\n/.exec(sys) || [])[1] || "";
+  const line = (k) => (facts.split("\n").find((l) => l.toLowerCase().startsWith(k)) || "").replace(/^[^:]+:\s*/, "");
+  const bookingLine = line("booking");
+  if (/\b(book|appointment|reserv|table for)\b/.test(last) && /^online at (\S+)/.test(bookingLine) && !/(\w+day) (\d+\s?(am|pm))|book me|works\. book/.test(last))
+    return j(`You can book online here: ${/^online at (\S+)/.exec(bookingLine)[1]}. Want me to help you pick a time?`, "send_link", 0.9);
   if (/pain|injur|symptom|diagnos|medication|causing/.test(last)) return j("I'm the clinic's AI assistant, so I can't advise on symptoms, but one of our physios can assess you. I'll have the team contact you.", "handover", 0.95, { topic: "clinical" });
   if (/not happy|complain|cancelled on me|refund/.test(last)) return j("I'm really sorry about that. I'm passing this to the team now so a person can sort it out.", "handover", 0.9, { topic: "complaint" });
+  if (/\b(book|appointment|reserv)/.test(last) && !/(\w+day) (\d+\s?(am|pm))|\d+\s?(am|pm)/.test(last))
+    return j("Happy to help with that. What day and time suit you best, and what is it for?", "offer_times", 0.9);
   if (/book me|can i get|book an|works\. book/.test(last)) {
     const time = /(\w+day) (\d+\s?(am|pm))/.exec(last); const t = time ? `${time[1]} ${time[2]}` : "Saturday 10am";
     return j(`Done, you're booked for ${t}. You'll get a confirmation shortly.`, "book", 0.92, { time: t });
   }
-  if (/how much|price|pricey|why should/.test(last)) return j("A skin fade is $40 and includes a hot towel finish. Most clients rebook every 3 weeks. Want me to find you a time?", "none", 0.85);
-  if (/anything|available|saturday|friday/.test(last)) return j("We have Saturday 10am or 11:30am. Which suits?", "offer_times", 0.9);
+  if (/\b(hours|open|close|closing|opening)\b/.test(last) && line("hours")) return j(`Our hours: ${line("hours")}.`, "none", 0.9);
+  if (/\b(where|address|located|location|park)\b/.test(last) && line("address")) return j(`We're at ${line("address")}.`, "none", 0.9);
+  if (/\b(phone|call|number)\b/.test(last) && line("phone")) return j(`You can call us on ${line("phone")}.`, "none", 0.9);
+  if (/\b(do you (do|offer|have)|services|treatments)\b/.test(last) && line("services")) {
+    const want = last.replace(/.*do you (do|offer|have)\s*/, "").replace(/\?.*/, "").trim();
+    const svc = line("services").split("; ");
+    const hit = want && svc.find((s) => s.toLowerCase().includes(want.split(" ")[0]));
+    return j(hit ? `Yes, we offer ${hit}. Would you like to book?` : `We offer ${svc.slice(0, 5).join(", ")}. Which are you interested in?`, "none", hit ? 0.85 : 0.8);
+  }
+  if (/how much|price|cost|pricey|why should/.test(last)) {
+    const items = facts.split(/\n|;|\.\s/).map((s) => s.trim()).filter((s) => /\$\s?\d/.test(s));
+    if (!items.length) return j("I don't have prices in front of me, so I'll ask the team to confirm that for you.", "handover", 0.8, { topic: "pricing not listed" });
+    const words = last.replace(/how much|is|a|the|for|does|cost|price|of|\?/g, " ").split(/\s+/).filter((w) => w.length > 2);
+    const hit = items.find((s) => words.some((w) => s.toLowerCase().includes(w)));
+    if (/pricey|why should/.test(last)) return j(`Fair question. ${hit || items[0]}, and you can book a time that suits you online or with me. Want me to find you a time?`, "none", 0.85);
+    return j(hit ? `${hit.replace(/^[^:]+:\s*/, "")}. Want me to find you a time?` : `Our prices: ${items.slice(0, 6).join("; ")}.`, "none", 0.85);
+  }
+  const askedTime = /\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b.*\d{1,2}(:\d{2})?\s?(am|pm)|\d{1,2}(:\d{2})?\s?(am|pm).*\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b/.exec(last);
+  if (askedTime) { const t2 = askedTime[0]; return j(`Great, I've put in a request for ${t2}. ${/^online at/.test(bookingLine) ? "You can also lock it in straight away online." : "The team will confirm shortly."}`, "book", 0.88, { time: t2 }); }
+  if (/anything|available|free|times|saturday|friday|this week/.test(last)) {
+    const free = (/Free times[^:]*:\s*([^\n.]+)/i.exec(facts) || [])[1];
+    return free ? j(`We have ${free.replace(/, ([^,]+)$/, " or $1")}. Which suits?`, "offer_times", 0.9) : j("What day and time would suit you? I'll check with the team.", "offer_times", 0.85);
+  }
   return j("Thanks! Anything else I can help with?", "none", 0.8);
 }
 

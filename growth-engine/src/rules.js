@@ -11,8 +11,21 @@ const Action = z.union([
   z.object({ schedule: z.object({ template: z.string(), after: z.string(), cancel_if_state: z.array(z.string()).default([]) }) }),
   z.object({ cancel_scheduled: z.union([z.literal("all"), z.array(z.string())]) }),
 ]);
+const AgentCfg = z.object({
+  enabled: z.boolean().default(true),
+  preset: z.string().optional(),
+  role: z.string().default("friendly front-desk assistant"),
+  facts: z.string().default(""),
+  goal: z.string().default("answer questions and book the customer in"),
+  actions: z.record(z.enum(["auto", "auto_with_limits", "approve", "never"])).default({}),
+  min_confidence: z.number().min(0).max(1).default(0.75),
+  handover_topics: z.array(z.string()).default(["complaint", "refund", "legal"]),
+  max_turns: z.number().default(12),
+});
 const Rulebook = z.object({
   tenant: z.string().regex(/^[a-z0-9_-]+$/),
+  source_site: z.string().optional(),
+  built_at: z.string().optional(),
   name: z.string(),
   niche: z.string().optional(),
   notify: z.object({ email: z.string().email() }).optional(),
@@ -21,16 +34,8 @@ const Rulebook = z.object({
   events: z.record(z.array(Action)),
   mode: z.enum(["test", "shadow", "live"]).default("test"),
   ai: z.object({ provider: z.string().optional(), model: z.string().optional(), key_env: z.string().optional(), fallback: z.array(z.string()).optional() }).default({}),
-  agent: z.object({
-    enabled: z.boolean().default(false),
-    role: z.string().default("friendly front-desk assistant"),
-    facts: z.string().default(""),
-    goal: z.string().default("answer questions and book the customer in"),
-    actions: z.record(z.enum(["auto", "auto_with_limits", "approve", "never"])).default({}),
-    min_confidence: z.number().min(0).max(1).default(0.75),
-    handover_topics: z.array(z.string()).default(["complaint", "refund", "legal"]),
-    max_turns: z.number().default(12),
-  }).default({}),
+  agent: AgentCfg.optional(),
+  agents: z.record(AgentCfg).default({}),
   compliance: z.object({ consent_required: z.boolean().default(true) }).default({}),
 }).superRefine((r, ctx) => {
   for (const [ev, acts] of Object.entries(r.events))
@@ -53,10 +58,17 @@ function render(text, vars) {
 
 function loadAll(dir) {
   const books = {};
-  for (const f of fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f))) {
-    const parsed = Rulebook.safeParse(YAML.parse(fs.readFileSync(path.join(dir, f), "utf8")));
+  const files = fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f));
+  const demos = path.join(dir, "demos");
+  if (fs.existsSync(demos)) files.push(...fs.readdirSync(demos).filter((f) => /\.ya?ml$/.test(f)).map((f) => path.join("demos", f)));
+  for (const f of files) {
+    const raw = YAML.parse(fs.readFileSync(path.join(dir, f), "utf8"));
+    const { applyPresets } = require("./agents");
+    const parsed = Rulebook.safeParse(applyPresets(raw));
     if (!parsed.success) throw new Error(`Rulebook ${f} is invalid:\n` + parsed.error.issues.map((i) => ` - ${i.path.join(".")} ${i.message}`).join("\n"));
-    books[parsed.data.tenant] = parsed.data;
+    const b = parsed.data;
+    if (b.agent && b.agent.enabled && !Object.keys(b.agents).length) b.agents = { default: b.agent };
+    books[b.tenant] = b;
   }
   return books;
 }

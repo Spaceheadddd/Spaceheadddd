@@ -29,6 +29,7 @@
 | 19 | Traffic: steady, bursts, local ad network |
 | 20 | Paid ads: connector and automatic campaigns |
 | 21 | Free-tier hosting plan (Cloudflare first) |
+| 22 | Agent roles and website-built demos |
 
 ---
 
@@ -83,6 +84,7 @@ This is the full list of modules. Section 12 shows the build order.
 | M16 | **AI sales agent** | Talks to customers end to end and books them, within hard limits (Section 13) |
 | M17 | **Email operations** | Sending, warm-up, receiving, reply sorting, auto-replies (Section 16) |
 | M18 | **Monitoring** | Dashboard, daily summary, approvals, spot checks, kill switch (Section 18) |
+| M20 | **Website-built demos** | Builds each business's own receptionist from its public website, with a demo chat page (Section 22) |
 | M19 | **Subscription bridge** | Lets clients use their ChatGPT or Claude plan through connectors (Section 15) |
 
 ---
@@ -526,3 +528,49 @@ This section is the $0 setup until clients pay.
 | Backup option | Oracle Cloud Always Free VM running the Node version |
 
 The code runs on Node today, so it's testable here. Hono runs on both Node and Workers, so the move to Workers needs only a D1 adapter for `src/db.js` and a cron entry point.
+
+---
+
+## 22. Agent roles and website-built demos
+
+### 22.1 Many agents per business
+The sales agent was one example. Each rulebook can run several agents, each starting from a preset and overriding any field:
+
+```yaml
+agents:
+  receptionist: { preset: receptionist, facts: "..." }   # answers questions, books
+  sales:        { preset: sales, facts: "..." }          # converts enquiries
+  support:      { preset: support, facts: "..." }        # solves problems or hands over
+```
+Messages pick an agent with `"agent": "receptionist"`. The default is the first one. Presets live in `src/agents.js`. Your other app's agents plug in later as more presets, or as external agents through the API.
+
+### 22.2 Receptionist (booking agent)
+| Rule | Enforced by |
+|---|---|
+| Answers only from the business's facts. Anything else goes to the team. | Prompt + grounding |
+| Sends the business's own online booking link when it has one (Timely, Fresha, Cliniko, OpenTable and so on) | Facts |
+| With no online booking: takes the day, time and service as a **booking request** for the team to confirm | Rulebook |
+| **Never confirms a booking unless the customer gave a day or time** | Code |
+| Complaints, refunds, legal, and clinic health questions go to a human | Code |
+
+### 22.3 Demos built from each lead's website
+| Step | What happens |
+|---|---|
+| 1 | `node src/sitebuild.js <url> "<name>" <niche>` reads the home page and its own contact, about, services, prices, booking and FAQ pages |
+| 2 | It extracts the address, phone, email, hours, services, prices (shipping and voucher lines dropped) and the booking tool link |
+| 3 | Optionally, a real AI tidies the facts into a fact sheet, using only what the website says |
+| 4 | It writes `tenants/demos/<slug>.yaml` in **test mode** (kept out of git) |
+| 5 | The demo chat page is live at `/demo/<slug>`, with a clear note: built from the public website, not affiliated, nothing is sent to the business |
+
+**Tested on four real Newcastle leads:**
+
+| Business | Found | Gaps |
+|---|---|---|
+| Craft Skin Co | Address, phone, email, hours, treatments, Timely booking link | Prices sit inside Timely |
+| Antojitos | Address, phone, email, menu sections | Hours not in plain text |
+| Footprints Podiatry | Phone, hours, team, services | Address spread over several location pages |
+| Cameron Park Vet | Address, phone, hours | Hours mix several clinics from a group website |
+
+The gaps are handled safely: the receptionist hands over instead of guessing. A real AI tidying step (Workers AI) would clean up mixed and messy pages.
+
+**Rules:** demos stay private (we share the link only with that business), carry the "not affiliated" note, use public facts only, and are deleted if the business asks.
