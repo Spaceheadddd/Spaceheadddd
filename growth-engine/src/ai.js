@@ -36,6 +36,8 @@ async function complete(db, tenantId, aiCfg = {}, messages, purpose = "agent") {
   const chain = process.env.AI_FORCE ? [process.env.AI_FORCE] : [aiCfg.provider, ...(aiCfg.fallback || ["workers-ai", "gemini"])].filter(Boolean);
   const errors = [];
   for (const name of [...new Set(chain)]) {
+    // Same standard whatever the model: in live use, a model that hasn't passed the report card at the bar is skipped.
+    if (process.env.MODEL_GATE === "strict" && name !== "mock" && !approved(name)) { errors.push(`${name}: not approved (run the report card)`); continue; }
     const t0 = Date.now();
     try {
       let text;
@@ -131,4 +133,9 @@ function mockReply(messages) {
   return j("Thanks! Anything else I can help with?", "none", 0.8);
 }
 
-module.exports = { complete, PROVIDERS };
+function specOf(name) { return `${name}:${PROVIDERS[name]?.model || ""}`; }
+function approved(name) {
+  try { return !!JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "..", "model-standard.json"), "utf8")).approved[specOf(name)]; } catch { return false; }
+}
+function modelStatus() { const name = process.env.AI_FORCE || "gemini"; return { model: specOf(name), approved: name === "mock" || approved(name), gate: process.env.MODEL_GATE || "warn" }; }
+module.exports = { complete, PROVIDERS, approved, modelStatus };

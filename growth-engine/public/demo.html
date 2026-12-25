@@ -43,7 +43,7 @@
 <form id="f"><input id="t" placeholder="Type a message..." autocomplete="off" enterkeyhint="send"><button aria-label="Send">&#10148;</button></form>
 <div class="pw" id="pw"></div>
 </div><script>
-const tenant = location.pathname.split("/").pop(), email = localStorage.getItem("ge_visitor") || (() => { const e = "visitor-" + Math.random().toString(36).slice(2) + "@demo.invalid"; localStorage.setItem("ge_visitor", e); return e; })();
+const tenant = location.pathname.split("/").pop(), visitorId = localStorage.getItem("ge_visitor") || (() => { const e = "visitor-" + Math.random().toString(36).slice(2) + "@demo.invalid"; localStorage.setItem("ge_visitor", e); return e; })();
 const log = document.getElementById("log");
 const add = (cls, text) => { const d = document.createElement("div"); d.className = "m " + cls;
   for (const part of String(text).split(/(https?:\/\/\S+)/)) { if (/^https?:/.test(part)) { const a = document.createElement("a"); a.href = part.replace(/[.,)]$/, ""); a.target = "_blank"; a.textContent = "Open link"; a.style.color = "inherit"; d.appendChild(a); } else d.appendChild(document.createTextNode(part)); }
@@ -57,6 +57,10 @@ if (EMBED) { // inside a business's website: compact, with a close button
 }
 let siteContext = "";
 addEventListener("message", (e) => { if (EMBED && e.source === parent && e.data && typeof e.data.ge_context === "string") siteContext = e.data.ge_context.slice(0, 900); });
+// Signed-in returning customer (proved their email with a code) or an anonymous visitor.
+let ident = JSON.parse(localStorage.getItem("ge_ident_" + tenant) || "null");
+let email = ident?.email || visitorId;
+const authHdr = () => (ident ? { "x-chat-token": ident.token } : {});
 fetch("/demo-info/" + tenant).then(r => r.json()).then(i => {
   document.getElementById("title").textContent = i.name; document.title = i.name + " - receptionist demo";
   const nm = i.name.replace(/ \(demo\)$/, ""); document.getElementById("av").textContent = nm.trim()[0] || "A";
@@ -64,17 +68,22 @@ fetch("/demo-info/" + tenant).then(r => r.json()).then(i => {
   if (i.open_now === false) document.getElementById("sub").textContent = "AI receptionist \u00b7 closed now, can still book you in";
   if (i.brand) { const a = document.createElement("a"); a.href = i.brand.url || "#"; a.target = "_blank"; a.rel = "noopener"; a.textContent = i.brand.name; const pw = document.getElementById("pw"); pw.append("Powered by ", a); }
   if (i.from_website) document.getElementById("note").textContent = "Demo built from this business's public website to show what a receptionist could do for them. Not affiliated with or endorsed by the business. Nothing you type is sent to them.";
-  fetch(`/c/${tenant}/history?visitor=${encodeURIComponent(email)}`).then(r => r.json()).then(past => {
+  fetch(`/c/${tenant}/history?visitor=${encodeURIComponent(email)}`, { headers: authHdr() }).then(r => r.json()).then(past => {
     if (past.length) { for (const m of past) add(m.direction === "in" ? "me" : "ai", m.body); return; }
     add("ai", Q.get("greet") || `Hi, welcome to ${i.name.replace(/ \(demo\)$/, "")}! I'm the AI receptionist. Ask me anything about us, what we do and what it costs, or I can find you a time.`);
   });
+  // "Been here before?" sign-in: email -> 6-digit code -> remembered on this device.
+  const who = document.createElement("button"); who.style.color = "var(--mut)";
+  const label = () => { who.textContent = ident ? `Signed in as ${ident.email} (sign out)` : "Been here before? Sign in"; };
+  label(); who.onclick = () => ident ? (localStorage.removeItem("ge_ident_" + tenant), location.reload()) : signinForm();
+  document.getElementById("chips").prepend(who);
   setTimeout(() => { const reset = document.createElement("button"); reset.textContent = "New chat"; reset.style.color = "var(--mut)"; reset.onclick = () => { localStorage.removeItem("ge_visitor"); location.reload(); }; document.getElementById("chips").appendChild(reset); }, 0);
   for (const q of ["What do you offer?", "Prices", "Book a time", "Opening hours"]) {
     const b = document.createElement("button"); b.textContent = q; b.onclick = () => send(q); document.getElementById("chips").appendChild(b);
   }
 });
 // One message at a time; anything typed while waiting is queued. Timeouts and server hiccups retry once, then offer "Try again".
-const queue = []; let busy = false;
+const queue = []; let busy = false, aiReplies = 0;
 function send(text) { add("me", text); queue.push(text); if (!busy) pump(); }
 async function pump() {
   busy = true;
@@ -85,9 +94,10 @@ async function pump() {
     for (let attempt = 0; attempt < 2 && !r; attempt++) {
       try {
         const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 40000);
-        const res = await fetch("/c/" + tenant, { method: "POST", signal: ctl.signal, headers: { "content-type": "application/json" }, body: JSON.stringify({ email, text, context: siteContext || undefined }) });
+        const res = await fetch("/c/" + tenant, { method: "POST", signal: ctl.signal, headers: { "content-type": "application/json" }, body: JSON.stringify({ email, token: ident?.token, text, context: siteContext || undefined }) });
         clearTimeout(to);
         const j = await res.json().catch(() => null);
+        if (res.status === 401 && j?.decision === "signin") { localStorage.removeItem("ge_ident_" + tenant); ident = null; email = visitorId; r = { reply: "You've been signed out. Sign in again to see your bookings, or just keep chatting." }; break; }
         if (j && (res.ok || res.status < 500)) r = j; else if (attempt) r = null; else await new Promise((ok) => setTimeout(ok, 1500));
       } catch { if (!attempt) await new Promise((ok) => setTimeout(ok, 1500)); }
     }
@@ -99,6 +109,8 @@ async function pump() {
       log.appendChild(d); d.scrollIntoView({ block: "end" }); continue;
     }
     add("ai", r.reply || r.error || "Sorry, could you say that again?");
+    aiReplies++;
+    if (!localStorage.getItem("ge_rated_" + email) && (r.action === "book" || aiReplies === 5)) setTimeout(rateForm, 1200);
     if (r.options && r.options.length) buttons(r.options);
     if (r.forms && r.forms.length) forms(r.forms);
     if (r.decision === "handed_over") { const d = document.createElement("div"); d.className = "tag"; d.textContent = "Passed to the team (in a live setup they'd get an alert)"; log.appendChild(d); }
@@ -144,5 +156,38 @@ function enquiryForm() {
     const r = await fetch(`/b/${tenant}/enquiry`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: name.value, email: em.value.trim(), phone: ph.value, message: tx.value.trim(), visitor: email }) }); const j = await r.json();
     r.ok ? done(box, j.reply) : msg.textContent = j.error || "Something went wrong"; } });
   box.append(el("b", { textContent: "Send the team a message" }), name, em, ph, tx, go, msg); box.scrollIntoView({ block: "end" });
+}
+
+// "How was this chat?" once per chat: 1-5 and an optional comment. Low ratings go to the team, who turn them into lessons for the AI.
+function rateForm() {
+  if (document.querySelector(".rate")) return;
+  const box = el("div", { className: "m ai form rate" }), msg = el("div", { className: "fmsg" }), row = el("div", { style: "display:flex;gap:6px;margin:6px 0" });
+  let rating = 0; const note = el("textarea", { placeholder: "Anything we could do better? (optional)", rows: 2, maxLength: 600, style: "display:none" });
+  const go = el("button", { className: "fgo", textContent: "Send", style: "display:none", onclick: async () => {
+    const r = await fetch(`/c/${tenant}/feedback`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, token: ident?.token, rating, comment: note.value.trim() || undefined }) }); const j = await r.json().catch(() => ({}));
+    localStorage.setItem("ge_rated_" + email, "1"); done(box, j.reply || j.error || "Thanks!");
+  } });
+  for (let i = 1; i <= 5; i++) row.appendChild(el("button", { textContent: "\u2605", title: `${i} out of 5`, style: "font-size:22px;background:none;border:0;cursor:pointer;color:#cbd5e1;padding:0 2px", onclick: () => {
+    rating = i; [...row.children].forEach((b, j) => b.style.color = j < i ? "#f59e0b" : "#cbd5e1"); note.style.display = go.style.display = ""; if (i <= 3) note.placeholder = "Sorry about that. What went wrong? (optional)"; } }));
+  const skip = el("button", { textContent: "No thanks", style: "background:none;border:0;color:var(--mut);cursor:pointer;font-size:12px", onclick: () => { localStorage.setItem("ge_rated_" + email, "1"); box.remove(); } });
+  box.append(el("b", { textContent: "How's this chat going?" }), row, note, go, skip, msg); log.appendChild(box); box.scrollIntoView({ block: "end" });
+}
+function signinForm() {
+  const box = el("div", { className: "m ai form" }); log.appendChild(box);
+  const em = field("Your email", "email"), msg = el("div", { className: "fmsg" });
+  const go = el("button", { className: "fgo", textContent: "Email me a code", onclick: async () => {
+    if (!em.value.trim()) return msg.textContent = "Please add your email.";
+    const r = await fetch(`/c/${tenant}/signin/start`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: em.value.trim(), visitor: visitorId }) }); const j = await r.json();
+    if (!r.ok) return msg.textContent = (j.error || "Something went wrong") + (j.suggestion ? ` Did you mean ${j.suggestion}?` : "");
+    const code = el("input", { placeholder: "6-digit code", inputMode: "numeric", maxLength: 6, autocomplete: "one-time-code" });
+    const ok = el("button", { className: "fgo", textContent: "Sign in", onclick: async () => {
+      const r2 = await fetch(`/c/${tenant}/signin/finish`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: em.value.trim(), code: code.value.trim(), visitor: visitorId }) }); const j2 = await r2.json();
+      if (!r2.ok) return msg.textContent = j2.error || "That didn't work";
+      ident = { email: j2.email, token: j2.token }; localStorage.setItem("ge_ident_" + tenant, JSON.stringify(ident)); email = j2.email;
+      done(box, `Welcome back${j2.name ? ", " + j2.name.split(" ")[0] : ""}! You're signed in on this device, so I can see your bookings and pick up where we left off.`);
+    } });
+    box.replaceChildren(el("b", { textContent: "Check your email" }), el("div", { textContent: `We sent a code to ${j.sent_to}. (Test mode: it's in the staff Outbox.)` }), code, ok, msg);
+  } });
+  box.append(el("b", { textContent: "Sign in to see your bookings" }), em, go, msg); box.scrollIntoView({ block: "end" });
 }
 </script></body></html>

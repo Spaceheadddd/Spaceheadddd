@@ -83,12 +83,17 @@ const views = {
     $("#v").innerHTML = ps.length ? ps.map((p) => `<div class=card><div class=row><div><b>$${(p.amount_cents / 100).toFixed(2)}</b> ${esc(p.description)}<div class=muted>${esc(p.name || "")} &middot; ${esc(p.provider)}</div></div><span class="pill ${p.status}">${p.status}</span></div>${p.status !== "paid" ? `<a href="${esc(p.url)}" target=_blank>Open payment page (test)</a>` : ""}</div>`).join("") : `<p class=muted>No payments yet. Ask the AI for a voucher or deposit, or place an order.</p>`;
   },
   async chats() {
-    const s = await api("GET", "/v1/agent/summary"), v = await api("GET", "/v1/value").catch(() => null);
+    const s = await api("GET", "/v1/agent/summary"), v = await api("GET", "/v1/value").catch(() => null), L = await api("GET", "/v1/learning").catch(() => null);
+    const learn = L ? `<div class="card"><h3 style="margin:0 0 6px">What the AI is learning</h3>
+      <div>${L.ratings.count ? `Customers rated chats <b>${L.ratings.average}/5</b> (${L.ratings.count} ratings${L.ratings.booked_avg != null ? `; ${L.ratings.booked_avg} from people who booked` : ""}${L.ratings.not_booked_avg != null ? `, ${L.ratings.not_booked_avg} from people who didn't` : ""})` : "No ratings yet."}</div>
+      ${L.sections.length ? `<h4 style="margin:10px 0 4px">What visitors read on your website before chatting</h4>${L.sections.map((x) => `<div>${esc(x.section)}: ${x.visitors} visitors, ${x.booking_rate}% booked</div>`).join("")}` : ""}
+      ${L.recent_comments.length ? `<h4 style="margin:10px 0 4px">Recent comments</h4>${L.recent_comments.map((x) => `<div class=muted>${x.rating}/5: ${esc(x.comment)}</div>`).join("")}` : ""}
+      <h4 style="margin:10px 0 4px">Lessons the AI follows</h4>${L.lessons.length ? L.lessons.map((x) => `<div>${esc(x.text)} <button class=b onclick="dropLesson(${x.id})">remove</button></div>`).join("") : `<div class=muted>None yet. When a chat gets a low rating you'll get a to-do; choose add-lesson to teach the AI.</div>`}</div>` : "";
     const money = v ? `<div class="card"><h3 style="margin:0 0 6px">What the AI brought in (last 30 days)</h3><div style="font-size:28px;font-weight:700">$${v.total_value.toLocaleString()}</div>
       <div class=muted>${v.return_x != null ? `${v.return_x}x what the service costs ($${v.plan_price}/month)` : ""}</div>
       <div style="margin-top:8px">${v.bookings} bookings ($${v.booking_value})${v.after_hours_bookings ? `, ${v.after_hours_bookings} made after hours` : ""} &middot; ${v.orders} orders ($${v.order_value}) &middot; ${v.vouchers} vouchers ($${v.voucher_value}) &middot; ${v.enquiries} enquiries captured &middot; ${v.chats} chats</div></div>` : "";
     const list = (title, rows) => `<h4>${title}</h4>` + (rows.length ? rows.map((r) => `<div class=card><div class=muted>${esc(r.reason || r.action || "")}</div><b>Customer:</b> ${esc(r.inbound)}${r.reply ? `<br><b>AI:</b> ${esc(r.reply)}` : ""}</div>`).join("") : `<p class=muted>None.</p>`);
-    $("#v").innerHTML = money + `<div class=card>Decisions: ${s.decisions.map((d) => `${d.decision} ${d.n}`).join(", ") || "none yet"}<br>AI: ${s.ai.map((a) => `${a.provider} ${a.ok}/${a.calls} ok, ${a.avg_ms}ms`).join("; ") || "no calls"}</div>` + list("Waiting for a person", s.waiting_for_you) + list("Handed over", s.handovers) + list("Flagged (possible manipulation)", s.flagged) + list("Random spot check", s.spot_check);
+    $("#v").innerHTML = money + learn + `<div class=card>Decisions: ${s.decisions.map((d) => `${d.decision} ${d.n}`).join(", ") || "none yet"}<br>AI: ${s.ai.map((a) => `${a.provider} ${a.ok}/${a.calls} ok, ${a.avg_ms}ms`).join("; ") || "no calls"}</div>` + list("Waiting for a person", s.waiting_for_you) + list("Handed over", s.handovers) + list("Flagged (possible manipulation)", s.flagged) + list("Random spot check", s.spot_check);
   },
   async tasks() {
     const ts = await api("GET", "/v1/tasks?limit=150");
@@ -105,7 +110,11 @@ window.cx = async (id) => { if (confirm("Cancel this booking? The customer gets 
 window.resend = async (id) => { const r = await api("POST", `/v1/bookings/${id}/resend-verification`, {}); alert(r.sent ? "Sent (see Outbox)" : r.reason); };
 window.addBk = async () => { await api("POST", "/v1/bookings", { contact: { name: $("#nn").value, email: $("#ne").value || undefined, phone: $("#np").value || undefined }, service: $("#ns").value, start: $("#nt").value, source: "phone" }); render(); };
 window.walk = async () => { await api("POST", "/v1/walkins", { contact: { name: $("#nn").value || "Walk-in", phone: $("#np").value || undefined }, service: $("#ns").value }); render(); };
-window.done = async (id, choice) => { await api("POST", `/v1/tasks/${id}/complete`, { choice }); render(); };
+window.done = async (id, choice) => {
+  let extra = {};
+  if (choice === "add_lesson") { const lesson = prompt("What should the AI do differently? Write it as a short instruction, e.g. \"Mention the student rate when someone says they're a student\"."); if (!lesson) return; extra = { lesson }; }
+  const r = await api("POST", `/v1/tasks/${id}/complete`, { choice, ...extra }).catch((e) => ({ error: e.message })); if (r?.error) alert(r.error); render(); };
+window.dropLesson = async (id) => { if (confirm("Stop the AI using this lesson?")) { await api("POST", `/v1/lessons/${id}/remove`); render(); } };
 window.dismiss = async (id) => { await api("POST", `/v1/tasks/${id}/cancel`, {}); render(); };
 window.ord = async (id, status) => { await api("PATCH", `/v1/orders/${id}`, { status }); render(); };
 window.aiTask = async () => { const v = $("#ai").value.trim(); if (!v) return; await api("POST", "/v1/tasks", { type: "ai.run", title: v.slice(0, 80), payload: { instructions: `You work for ${S.name}. Plain Australian English, no emojis. Do the task.`, input: v } }); alert("Queued. It runs within a few seconds; check To-do."); render(); };

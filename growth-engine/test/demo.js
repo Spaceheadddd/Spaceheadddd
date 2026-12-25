@@ -32,7 +32,7 @@ const SITE = {
   const { app } = createApp({ db: open(":memory:"), tenantsDir: dir });
   const srv = serve({ fetch: app.fetch, port: 0 }); await new Promise((x) => srv.once("listening", x));
   const base = `http://127.0.0.1:${srv.address().port}`;
-  const ask = async (text) => (await (await fetch(`${base}/c/${r.slug}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "v@demo.invalid", text }) })).json());
+  const ask = async (text) => (await (await fetch(`${base}/c/${r.slug}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "visitor-test1@demo.invalid", text }) })).json());
 
   assert.match((await (await fetch(`${base}/demo/${r.slug}`)).text()), /AI receptionist/);
   ok("demo page served at /demo/" + r.slug);

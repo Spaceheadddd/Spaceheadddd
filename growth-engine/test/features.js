@@ -45,7 +45,7 @@ events: {}
 fs.writeFileSync(path.join(dir, "menu.csv"), "category,name,price,minutes,description\nCuts,Buzz cut,25,15,Clippers all over\nCuts,Long hair cut,60,45,\n");
 
 (async () => {
-  const { app, db } = createApp({ db: open(":memory:"), tenantsDir: dir });
+  const { app, db } = createApp({ db: open(":memory:"), tenantsDir: dir, trustChatEmail: true });
   const srv = serve({ fetch: app.fetch, port: 0 }); await new Promise((r) => srv.once("listening", r));
   const base = `http://127.0.0.1:${srv.address().port}`;
   const chat = async (t, text, email = "cara@x.test", ip = "1.1.1.1") => { const r = await fetch(`${base}/c/${t}`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": ip }, body: JSON.stringify({ email, name: "Cara", phone: "0400 111 222", text }) }); return { status: r.status, ...(await r.json()) }; };

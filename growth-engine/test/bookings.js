@@ -8,7 +8,7 @@ const { createApp } = require("../src/server");
 let pass = 0; const ok = (n) => { pass++; console.log("  PASS", n); };
 
 (async () => {
-  const { app } = createApp({ db: open(":memory:"), adminToken: "a" });
+  const { app } = createApp({ db: open(":memory:"), adminToken: "a", trustChatEmail: true });
   const srv = serve({ fetch: app.fetch, port: 0 }); await new Promise((r) => srv.once("listening", r));
   const base = `http://127.0.0.1:${srv.address().port}`;
   const req = async (m, p, body, key) => { const r = await fetch(base + p, { method: m, headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: body && JSON.stringify(body) }); return { status: r.status, body: r.headers.get("content-type")?.includes("json") ? await r.json() : await r.text() }; };

@@ -12,7 +12,7 @@ const { createApp } = require("../src/server");
 let n = 0; const ok = (m) => { n++; console.log("  PASS " + m); };
 (async () => {
   const db = open(":memory:");
-  const { app, tasks, bookings, ops } = createApp({ db, adminToken: "admin" });
+  const { app, tasks, bookings, ops } = createApp({ db, adminToken: "admin", trustChatEmail: true });
   const req = async (method, url, body, token, headers = {}) => { const r = await app.request(url, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined }); let j = null; try { j = await r.json(); } catch {} return { status: r.status, body: j, headers: r.headers }; };
   const key = (await req("POST", "/admin/tenants/demo-spa/keys", { label: "staffapp" }, "admin")).body.key;
 

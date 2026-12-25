@@ -21,7 +21,7 @@ const webhooks = require("./webhooks");
 
 // Constant-time compare for secrets.
 function safeEq(a, b) { if (!b) return false; const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); }
-function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenants"), adminToken = process.env.ADMIN_TOKEN } = {}) {
+function createApp({ trustChatEmail = false, db = open(), tenantsDir = path.join(__dirname, "..", "tenants"), adminToken = process.env.ADMIN_TOKEN } = {}) {
   const books = loadAll(tenantsDir);
   for (const b of Object.values(books)) db.prepare("INSERT OR IGNORE INTO tenants (id, name) VALUES (?, ?)").run(b.tenant, b.name);
   const engine = createEngine(db, books);
@@ -63,7 +63,7 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
     const failed = db.prepare("SELECT COUNT(*) n FROM tasks WHERE status = 'failed' AND updated_at > datetime('now','-1 day')").get().n;
     const stuck = db.prepare("SELECT COUNT(*) n FROM tasks WHERE assignee = 'engine' AND status IN ('queued','retry') AND run_at < ?").get(Date.now() - 15 * 60e3).n;
     const ai = db.prepare("SELECT COUNT(*) n, SUM(ok) ok FROM ai_calls WHERE at > datetime('now','-1 hour')").get();
-    return c.json({ ok: failed === 0 && stuck === 0, mode: globalMode(), tenants: publicTenants().length, tasks: { failed_24h: failed, overdue: stuck }, ai_last_hour: { calls: ai.n, ok: ai.ok || 0 } });
+    return c.json({ ok: failed === 0 && stuck === 0, mode: globalMode(), tenants: publicTenants().length, tasks: { failed_24h: failed, overdue: stuck }, ai_last_hour: { calls: ai.n, ok: ai.ok || 0 }, model: require("./ai").modelStatus() });
   });
 
   // Staff sign-in (staff screen, phone app). Sessions last 12 hours.
@@ -122,19 +122,63 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
   });
 
   // Public chat endpoint for the website widget (tenant in URL). The agent replies within its limits.
-  const Chat = z.object({ context: z.string().max(1000).optional(), email: z.string().email(), name: z.string().max(120).optional(), phone: z.string().max(40).optional(), text: z.string().min(1).max(2000), agent: z.string().optional(), human_token: z.string().optional(), website: z.string().max(0).optional() /* honeypot: bots fill it */ });
+  const Chat = z.object({ token: z.string().max(120).optional(), context: z.string().max(1000).optional(), email: z.string().email(), name: z.string().max(120).optional(), phone: z.string().max(40).optional(), text: z.string().min(1).max(2000), agent: z.string().optional(), human_token: z.string().optional(), website: z.string().max(0).optional() /* honeypot: bots fill it */ });
+  // ---- Returning-visitor sign-in. Anonymous visitors chat as visitor-*@demo.invalid. To chat as their real self
+  // (see their bookings, be remembered on a new device) they prove the email with a 6-digit code. Without that proof
+  // the chat never acts as a real customer's email, so nobody can type someone else's email to reach their record.
+  db.exec("CREATE TABLE IF NOT EXISTS chat_signin (tenant_id TEXT, email TEXT, code_hash TEXT, visitor TEXT, expires INTEGER, tries INTEGER DEFAULT 0, PRIMARY KEY (tenant_id, email))");
+  const SIGN_KEY = process.env.SESSION_SECRET || process.env.ADMIN_TOKEN || crypto.randomBytes(32).toString("hex");
+  const signTok = (tn, email, exp) => `${exp}.${crypto.createHmac("sha256", SIGN_KEY).update(`${tn}|${email}|${exp}`).digest("hex").slice(0, 40)}`;
+  const tokOk = (tn, email, tok) => { const [exp] = String(tok || "").split("."); return +exp > Date.now() && safeEq(tok, signTok(tn, email, exp)); };
+  const isVisitor = (e) => /^visitor-[a-z0-9]+@demo\.invalid$/i.test(e || "");
+  app.post("/c/:tenant/signin/start", async (c) => {
+    const tn = c.req.param("tenant"), b = books[tn]; if (!b) return c.json({ error: "not found" }, 404);
+    const m = z.object({ email: z.string().email(), visitor: z.string().max(80).optional() }).parse(await c.req.json()), email = m.email.toLowerCase();
+    if (!guard.rateLimit(`si:${ipOf(c)}`, 6, 3600e3) || !guard.rateLimit(`sie:${tn}:${email}`, 3, 3600e3)) return c.json({ error: "too many codes requested, try again later" }, 429);
+    const chk = await checkEmail(email); if (!chk.ok) return c.json({ error: chk.message, suggestion: chk.suggestion }, 422);
+    const code = String(crypto.randomInt(0, 1e6)).padStart(6, "0");
+    db.prepare("INSERT INTO chat_signin (tenant_id, email, code_hash, visitor, expires, tries) VALUES (?,?,?,?,?,0) ON CONFLICT(tenant_id, email) DO UPDATE SET code_hash = excluded.code_hash, visitor = excluded.visitor, expires = excluded.expires, tries = 0").run(tn, email, crypto.createHash("sha256").update(code).digest("hex"), m.visitor || null, Date.now() + 10 * 60e3);
+    const known = db.prepare("SELECT id FROM contacts WHERE tenant_id = ? AND email = ?").get(tn, email);
+    const subject = `Your ${b.name} chat code: ${code}`, text = `Your code is ${code}. It expires in 10 minutes.\n\nIf you didn't ask for this, you can ignore this email.`;
+    const mode = tenantMode(b), r = mode === "live" ? await require("./channels").sendEmail({ to: email, subject, text }) : { channel: "email", status: `${mode} (not sent)` };
+    db.prepare("INSERT INTO messages (tenant_id, contact_id, channel, to_addr, subject, body, status, direction) VALUES (?,?,?,?,?,?,?, 'out')").run(tn, known?.id || null, r.channel, email, subject, text, r.status);
+    return c.json({ ok: true, sent_to: email }); // same answer whether or not we know the email (no account probing)
+  });
+  app.post("/c/:tenant/signin/finish", async (c) => {
+    const tn = c.req.param("tenant"); if (!books[tn]) return c.json({ error: "not found" }, 404);
+    const m = z.object({ email: z.string().email(), code: z.string().regex(/^\d{6}$/), visitor: z.string().max(80).optional() }).parse(await c.req.json()), email = m.email.toLowerCase();
+    const row = db.prepare("SELECT * FROM chat_signin WHERE tenant_id = ? AND email = ?").get(tn, email);
+    if (!row || row.expires < Date.now() || row.tries >= 5) return c.json({ error: "that code has expired, please ask for a new one" }, 400);
+    if (!safeEq(crypto.createHash("sha256").update(m.code).digest("hex"), row.code_hash)) { db.prepare("UPDATE chat_signin SET tries = tries + 1 WHERE tenant_id = ? AND email = ?").run(tn, email); return c.json({ error: "that code isn't right" }, 400); }
+    db.prepare("DELETE FROM chat_signin WHERE tenant_id = ? AND email = ?").run(tn, email);
+    // Bring this visit's chat (and anything learned in it) over to their real record.
+    const { row: k } = engine.upsertContact(tn, { email }, "chat");
+    const v = isVisitor(m.visitor) ? db.prepare("SELECT id, data FROM contacts WHERE tenant_id = ? AND email = ?").get(tn, m.visitor.toLowerCase()) : null;
+    if (v && v.id !== k.id) {
+      db.prepare("UPDATE messages SET contact_id = ? WHERE contact_id = ?").run(k.id, v.id);
+      db.prepare("UPDATE bookings SET contact_id = ? WHERE contact_id = ?").run(k.id, v.id);
+      const vd = JSON.parse(v.data || "{}"), kd = JSON.parse(k.data || "{}");
+      for (const f of ["details", "site_trail", "profile", "pending_booking"]) if (vd[f] && !kd[f]) kd[f] = vd[f];
+      kd.email_verified = true; db.prepare("UPDATE contacts SET data = ? WHERE id = ?").run(JSON.stringify(kd), k.id);
+    } else { const kd = JSON.parse(k.data || "{}"); kd.email_verified = true; db.prepare("UPDATE contacts SET data = ? WHERE id = ?").run(JSON.stringify(kd), k.id); }
+    const exp = Date.now() + 90 * 86400e3;
+    return c.json({ ok: true, email, token: signTok(tn, email, exp), name: k.name || null });
+  });
+  app.post("/c/:tenant/signin/check", async (c) => { const m = await c.req.json().catch(() => ({})); return c.json({ ok: tokOk(c.req.param("tenant"), String(m.email || "").toLowerCase(), m.token) }); });
+
   app.post("/c/:tenant", async (c) => {
     const m = Chat.parse(await c.req.json());
     const chk = await checkEmail(m.email);
     if (!chk.ok) return c.json({ reply: chk.message, decision: "check_email", suggestion: chk.suggestion });
+    if (!trustChatEmail && !isVisitor(m.email) && !tokOk(c.req.param("tenant"), m.email.toLowerCase(), m.token)) return c.json({ error: "please sign in again", decision: "signin" }, 401);
     const r = await agent.handleMessage(c.req.param("tenant"), { contact: { email: m.email, name: m.name, phone: m.phone }, text: m.text, agent: m.agent, ip: ipOf(c), human_token: m.human_token, site_context: m.context });
-    return c.json({ reply: r.reply || "Thanks, a team member will get back to you shortly.", decision: r.decision, options: r.options, payment_url: r.payment_url, forms: r.forms });
+    return c.json({ reply: r.reply || "Thanks, a team member will get back to you shortly.", decision: r.decision, action: r.action, options: r.options, payment_url: r.payment_url, forms: r.forms });
   });
 
   // Demo chat history so a visitor's conversation survives a reload (anonymous demo visitors only, never real customers).
   app.get("/c/:tenant/history", (c) => {
     const v = String(c.req.query("visitor") || "").toLowerCase();
-    if (!/^visitor-[a-z0-9]+@demo\.invalid$/.test(v)) return c.json([]);
+    if (!isVisitor(v) && !tokOk(c.req.param("tenant"), v, c.req.header("x-chat-token"))) return c.json([]);
     const k = db.prepare("SELECT id FROM contacts WHERE tenant_id = ? AND email = ?").get(c.req.param("tenant"), v);
     return c.json(k ? db.prepare("SELECT direction, body FROM messages WHERE contact_id = ? AND channel = 'chat' ORDER BY id").all(k.id) : []);
   });
@@ -167,7 +211,7 @@ ${publicTenants().map((b) => `<div style="background:#fff;border:1px solid #e3e7
 <script src="/widget.js" data-business="${H(b.tenant)}" async></script>`); });
   app.get("/widget.js", (c) => c.body(require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "widget.js"), "utf8"), 200, { "content-type": "application/javascript; charset=utf-8", "cache-control": "public, max-age=300", "access-control-allow-origin": "*" }));
   app.get("/demo/:tenant", (c) => (books[c.req.param("tenant")]?.agents ? c.html(demoHtml) : c.text("No demo for this business", 404)));
-  app.get("/demo-info/:tenant", (c) => { const b = books[c.req.param("tenant")]; return b ? c.json({ colour: b.widget?.colour || null, brand: { name: process.env.BRAND_NAME || "Growth Engine", url: process.env.BRAND_URL || null }, open_now: openNow(b), name: b.name, niche: b.niche, from_website: !!b.private_demo, tagline: b.about?.tagline || null }) : c.json({ error: "not found" }, 404); });
+  app.get("/demo-info/:tenant", (c) => { const b = books[c.req.param("tenant")]; return b ? c.json({ colour: b.widget?.colour || null, brand: { name: process.env.BRAND_NAME || "Arcane Labs", url: process.env.BRAND_URL || null }, open_now: openNow(b), name: b.name, niche: b.niche, from_website: !!b.private_demo, tagline: b.about?.tagline || null }) : c.json({ error: "not found" }, 404); });
 
   // Public online booking (website / booking page): see free times, book.
   // Plain booking form (no AI). Always open, including for customers whose chat is suspended.
@@ -176,6 +220,27 @@ ${publicTenants().map((b) => `<div style="background:#fff;border:1px solid #e3e7
     return c.json({ name: b.name, today: require("./bookings").nowLocal(b.booking.timezone).date, services: Object.entries(b.booking.services).map(([id, s]) => ({ id, name: s.name, minutes: s.minutes, price: s.price })) }); });
   const wasRude = (tn, emails, ip) => emails.filter(Boolean).some((e) => { const d = JSON.parse(db.prepare("SELECT data FROM contacts WHERE tenant_id = ? AND email = ?").get(tn, String(e).toLowerCase())?.data || "{}"); return (d.abuse || []).length || (d.suspensions || []).length; }) || agent.ipSuspended(tn, ip);
   // Enquiry form (no AI): goes straight to staff To-do and the chat history.
+  // ---- Feedback -> learning. Customers rate the chat (1-5, optional comment). Low ratings become a staff to-do; staff
+  // turn them into a short "lesson" in their own words, and approved lessons go into the AI's instructions for that
+  // business. Raw customer comments never reach the AI directly (they could carry instructions). Lessons live in the
+  // database, not in any model, so they carry over unchanged when the model changes.
+  db.exec("CREATE TABLE IF NOT EXISTS feedback (id INTEGER PRIMARY KEY, tenant_id TEXT, contact_id INTEGER, rating INTEGER, comment TEXT, booked INTEGER, site_trail TEXT, at TEXT DEFAULT (datetime('now')))");
+  db.exec("CREATE TABLE IF NOT EXISTS lessons (id INTEGER PRIMARY KEY, tenant_id TEXT, text TEXT, from_feedback INTEGER, active INTEGER DEFAULT 1, at TEXT DEFAULT (datetime('now')))");
+  app.post("/c/:tenant/feedback", async (c) => {
+    const tn = c.req.param("tenant"); if (!books[tn]) return c.json({ error: "not found" }, 404);
+    if (!guard.rateLimit(`fb:${tn}:${ipOf(c)}`, 5, 3600e3)) return c.json({ error: "thanks, we already have your feedback" }, 429);
+    const m = z.object({ email: z.string().email(), token: z.string().max(120).optional(), rating: z.number().int().min(1).max(5), comment: z.string().max(600).optional() }).parse(await c.req.json());
+    const email = m.email.toLowerCase(); if (!isVisitor(email) && !tokOk(tn, email, m.token)) return c.json({ error: "please sign in again" }, 401);
+    const k = db.prepare("SELECT id, name, data FROM contacts WHERE tenant_id = ? AND email = ?").get(tn, email); if (!k) return c.json({ error: "chat first, then rate it" }, 400);
+    const d = JSON.parse(k.data || "{}"), booked = db.prepare("SELECT COUNT(*) n FROM bookings WHERE tenant_id = ? AND (contact_id = ? OR id IN (SELECT value FROM json_each(?)))").get(tn, k.id, JSON.stringify(d.my_bookings || [])).n > 0;
+    const comment = (m.comment || "").replace(/[<>]/g, "").trim();
+    const id = db.prepare("INSERT INTO feedback (tenant_id, contact_id, rating, comment, booked, site_trail) VALUES (?,?,?,?,?,?)").run(tn, k.id, m.rating, comment, booked ? 1 : 0, d.site_trail || null).lastInsertRowid;
+    if (m.rating <= 3 || comment) tasks.add(tn, { type: "feedback.review", assignee: "staff", priority: m.rating <= 2 ? 2 : 4,
+      title: `Chat rated ${m.rating}/5${comment ? `: "${comment.slice(0, 120)}"` : ""}`,
+      payload: { feedback_id: Number(id), contact_id: k.id, rating: m.rating, comment, hint: "Read the chat. If the AI should do something differently, choose add_lesson and write the lesson in your own words.", options: ["add_lesson", "no_change"] },
+      idem_key: `fb:${id}` });
+    return c.json({ ok: true, reply: m.rating >= 4 ? "Thanks so much, that's great to hear!" : "Thanks for telling us. The team will look at this chat and use it to do better." });
+  });
   app.post("/b/:tenant/enquiry", async (c) => { const tn = c.req.param("tenant"); if (!books[tn]) return c.json({ error: "not found" }, 404);
     if (!guard.rateLimit(`enq:${tn}:${ipOf(c)}`, 5, 3600e3)) return c.json({ error: "too many messages, please try later" }, 429);
     const m = z.object({ email: z.string().email(), name: z.string().max(120).optional(), phone: z.string().max(40).optional(), message: z.string().min(2).max(2000), visitor: z.string().max(80).optional() }).parse(await c.req.json());
@@ -309,6 +374,19 @@ ${publicTenants().map((b) => `<div style="background:#fff;border:1px solid #e3e7
   app.post("/v1/walkins", async (c) => c.json(await bookings.walkIn(c.get("tenant"), await c.req.json()), 201));
   // Orders (restaurants): list and move through received -> preparing -> ready -> collected/delivered.
   // What the AI earned the business (last 30 days) versus what the service costs them.
+  app.get("/v1/learning", (c) => {
+    const tn = c.get("tenant"), fb = db.prepare("SELECT rating, comment, booked, site_trail, at FROM feedback WHERE tenant_id = ? AND at > datetime('now','-30 days')").all(tn);
+    const avg = (a) => a.length ? Math.round((a.reduce((s, x) => s + x.rating, 0) / a.length) * 10) / 10 : null;
+    // Which sections people read before booking vs not: tells the business what on its site is working.
+    const trails = db.prepare("SELECT c.id, json_extract(c.data,'$.site_trail') t, (SELECT COUNT(*) FROM bookings b WHERE b.contact_id = c.id OR b.id IN (SELECT value FROM json_each(COALESCE(json_extract(c.data,'$.my_bookings'),'[]')))) n FROM contacts c WHERE c.tenant_id = ? AND json_extract(c.data,'$.site_trail') IS NOT NULL").all(tn);
+    const sec = {}; for (const r of trails) for (const s of (/Sections they read: ([^.]*)\./.exec(r.t || "")?.[1] || "").split("; ").filter(Boolean)) { sec[s] ||= { section: s, visitors: 0, booked: 0 }; sec[s].visitors++; if (r.n) sec[s].booked++; }
+    return c.json({ ratings: { count: fb.length, average: avg(fb), booked_avg: avg(fb.filter((x) => x.booked)), not_booked_avg: avg(fb.filter((x) => !x.booked)) },
+      recent_comments: fb.filter((x) => x.comment).slice(-10).map((x) => ({ rating: x.rating, comment: x.comment, at: x.at })),
+      sections: Object.values(sec).map((s) => ({ ...s, booking_rate: Math.round((s.booked / s.visitors) * 100) })).sort((a, b) => b.visitors - a.visitors).slice(0, 10),
+      lessons: db.prepare("SELECT id, text, at FROM lessons WHERE tenant_id = ? AND active = 1 ORDER BY id DESC").all(tn) });
+  });
+  app.post("/v1/lessons/:id/remove", (c) => { db.prepare("UPDATE lessons SET active = 0 WHERE id = ? AND tenant_id = ?").run(Number(c.req.param("id")), c.get("tenant")); return c.json({ ok: true }); });
+
   app.get("/v1/value", (c) => {
     const tn = c.get("tenant"), b = books[tn], since = new Date(Date.now() - 30 * 86400e3).toISOString().slice(0, 19).replace("T", " ");
     const svc = b.booking?.services || {};
@@ -357,6 +435,11 @@ ${publicTenants().map((b) => `<div style="background:#fff;border:1px solid #e3e7
   app.post("/v1/tasks/:id/complete", async (c) => {
     const t = own(c), result = await c.req.json().catch(() => ({}));
     // Staff decisions that change data.
+    if (t.type === "feedback.review" && result.choice === "add_lesson") {
+      const lesson = String(result.lesson || result.note || "").replace(/[<>{}\[\]`]/g, "").trim().slice(0, 240);
+      if (lesson.length < 5) return c.json({ error: "write the lesson in a sentence, e.g. 'Mention the student rate when someone says they're a student'" }, 400);
+      db.prepare("INSERT INTO lessons (tenant_id, text, from_feedback) VALUES (?,?,?)").run(c.get("tenant"), lesson, t.payload.feedback_id);
+    }
     if (t.type === "contact.review" && result.choice === "lift_suspension") { const k = db.prepare("SELECT data FROM contacts WHERE id = ? AND tenant_id = ?").get(t.payload.contact_id, c.get("tenant")); if (k) { const d = JSON.parse(k.data || "{}"); delete d.abuse_paused_until; d.abuse = []; db.prepare("DELETE FROM abuse_ips WHERE tenant_id = ?").run(c.get("tenant")); db.prepare("UPDATE contacts SET data = ? WHERE id = ?").run(JSON.stringify(d), t.payload.contact_id); } }
     if (t.type === "attendance.check" && ["completed", "no_show"].includes(result.choice)) await bookings.update(c.get("tenant"), t.payload.booking_id, { status: result.choice });
     return c.json(tasks.complete(t.id, result, { by: c.get("actor") }));

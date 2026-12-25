@@ -13,7 +13,7 @@ let pass = 0; const ok = (name) => { pass++; console.log("  PASS", name); };
 
 (async () => {
   const dbFile = path.join(os.tmpdir(), `ge-test-${Date.now()}.db`);
-  const { app, engine, db } = createApp({ db: open(dbFile), adminToken: "admin-test" });
+  const { app, engine, db } = createApp({ db: open(dbFile), adminToken: "admin-test", trustChatEmail: true });
   const server = serve({ fetch: app.fetch, port: 0 });
   await new Promise((r) => server.once("listening", r));
   const base = `http://127.0.0.1:${server.address().port}`;
