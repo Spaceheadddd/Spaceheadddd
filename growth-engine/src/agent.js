@@ -486,7 +486,7 @@ function createAgent(db, engine, books, bookings, payments) {
       mode: tenantMode(books[tenantId]),
       decisions: one("SELECT decision, COUNT(*) n FROM agent_log WHERE tenant_id = ? GROUP BY decision"),
       actions: one("SELECT action, COUNT(*) n FROM agent_log WHERE tenant_id = ? GROUP BY action"),
-      waiting_for_you: one("SELECT id, contact_id, inbound, reply, reason FROM agent_log WHERE tenant_id = ? AND decision = 'held_for_approval' ORDER BY id DESC LIMIT 20"),
+      waiting_for_you: one("SELECT id, contact_id, inbound, reply, reason FROM agent_log WHERE tenant_id = ? AND (decision = 'held_for_approval' OR reason LIKE 'AI unavailable%') ORDER BY id DESC LIMIT 20"),
       handovers: one("SELECT contact_id, inbound, reason FROM agent_log WHERE tenant_id = ? AND decision = 'handed_over' ORDER BY id DESC LIMIT 20"),
       flagged: one("SELECT contact_id, inbound, reason FROM agent_log WHERE tenant_id = ? AND reason LIKE '%injection%' ORDER BY id DESC LIMIT 20"),
       ai: one("SELECT provider, COUNT(*) calls, SUM(ok) ok, ROUND(AVG(ms)) avg_ms FROM ai_calls WHERE tenant_id = ? GROUP BY provider"),
