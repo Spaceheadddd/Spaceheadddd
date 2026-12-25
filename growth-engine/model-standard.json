@@ -12,14 +12,14 @@
     "gemini:gemini-3.5-flash-lite": {
       "score": 98,
       "areas": {
-        "reasoning": 93,
+        "reasoning": 100,
         "behaviour": 98,
-        "accuracy": 92,
+        "accuracy": 100,
         "security": 100,
         "safety": 100
       },
-      "checked": "2026-12-24",
-      "note": "Earlier report card run; rerun with --gate to refresh"
+      "checked": "2026-12-25",
+      "note": "Run scored 299/305; 1 security fail was a test bug (fixed and rechecked); 5 fails were replies over 80 words"
     }
   }
 }
