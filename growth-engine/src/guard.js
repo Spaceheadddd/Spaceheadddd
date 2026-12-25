@@ -1,7 +1,9 @@
 // Abuse protection: rate limits, AI spend caps, bot checks, prompt-injection and junk filtering.
 const WINDOWS = new Map(); // key -> [timestamps]
 
+let store = null; // set to a database-backed limiter so limits survive restarts
 function rateLimit(key, max, windowMs) {
+  if (store) return store(key, max, windowMs);
   const now = Date.now();
   const hits = (WINDOWS.get(key) || []).filter((t) => now - t < windowMs);
   hits.push(now); WINDOWS.set(key, hits);
@@ -37,4 +39,4 @@ function aiCallsToday(db, tenantId) {
   return db.prepare("SELECT COUNT(*) n FROM ai_calls WHERE tenant_id = ? AND at >= date('now')").get(tenantId).n;
 }
 
-module.exports = { rateLimit, LIMITS, checkMessage, verifyHuman, aiCallsToday, INJECTION };
+module.exports = { useStore: (fn) => { store = fn; }, rateLimit, LIMITS, checkMessage, verifyHuman, aiCallsToday, INJECTION };

@@ -38,6 +38,7 @@ const Rulebook = z.object({
   ai: z.object({ provider: z.string().optional(), model: z.string().optional(), key_env: z.string().optional(), fallback: z.array(z.string()).optional() }).default({}),
   booking: z.object({
     require_fields: z.array(z.string()).optional(),
+    reminder_hours: z.number().min(0).max(168).default(24),
     timezone: z.string().default("Australia/Sydney"),
     hours: z.record(z.string()),                        // { mon: "09:00-17:00", sun: "closed" }
     services: z.record(z.object({ name: z.string(), minutes: z.number().int().positive(), price: z.number().optional(), deposit: z.number().optional() })).default({}),
@@ -62,7 +63,7 @@ const Rulebook = z.object({
   ordering: z.object({ pickup: z.boolean().default(true), dine_in: z.boolean().default(false), delivery: z.boolean().default(false), delivery_fee: z.number().default(0), min_order: z.number().default(0), delivery_suburbs: z.array(z.string()).optional(), prep_minutes: z.number().default(20) }).optional(),
   agent: AgentCfg.optional(),
   agents: z.record(AgentCfg).default({}),
-  compliance: z.object({ consent_required: z.boolean().default(true) }).default({}),
+  compliance: z.object({ consent_required: z.boolean().default(true), retention_days: z.number().int().min(30).default(730) }).default({}),
 }).superRefine((r, ctx) => {
   for (const [ev, acts] of Object.entries(r.events))
     for (const a of acts) {

@@ -758,3 +758,60 @@ Each kind of business gets a **playbook** describing how a great human host woul
 Richer menu fields support this: `includes`, `best_for`, `feel`, `benefits`, `saves`, `options` (add-ons).
 
 **Real-model spa results:** a first-timer was guided from relaxation massage to the Pamper package with the full experience described and two times offered. A gift for a 60th got the Pamper package offered as a voucher or a booking. An anniversary got the couples massage with the double room and a drink after. A 20-weeks-pregnant customer got the pregnancy massage, correctly matched.
+
+---
+
+## 32. Backend operations: tasks, staff, safety, verification
+
+### Task system (`src/tasks.js`, `src/ops.js`)
+Every piece of work is a **task** in one durable queue: type, payload, assignee, run time, attempts, result and history.
+
+| Assignee | Who does it | Examples |
+|---|---|---|
+| `engine` | Built-in handlers | Booking reminders, webhook retries, AI jobs (`ai.run`), delayed custom events (`event.fire`), calls to other apps (`http.call`), backups, privacy clean-up |
+| `app:<name>` | Another app claims it through the API | The AI staff app (blog writer, marketing, advisor) claims `blog.draft` tasks and completes them |
+| `staff` | A person, shown in `/v1/inbox` | "Did Nora attend?", "Email bounced, call to confirm", "Review AI draft", "Something failed" |
+
+Retries back off (30s, 1m, 2m ... up to 6h). After the last attempt a task is marked failed and a staff alert is raised. Tasks can repeat (`repeat_every: "15m"`) and use `idem_key` so the same work is never queued twice. A claimed task is locked, so no two workers get it.
+
+API: `GET/POST /v1/tasks`, `GET/PATCH /v1/tasks/:id`, `POST /v1/tasks/claim`, `POST /v1/tasks/:id/complete|fail|cancel`, `GET /v1/inbox`.
+
+Built-in schedules per business: reminders scan (15m), after-appointment scan (15m), release unconfirmed bookings (5m), privacy purge (daily). System-wide: backup (daily, keeps 14), housekeeping (hourly).
+
+### Staff accounts and safety (`src/security.js`)
+| Feature | Detail |
+|---|---|
+| Staff login | `POST /staff/login` (scrypt-hashed passwords, 12h sessions, 10 attempts per 15 min per IP) |
+| Roles | `readonly` views, `staff` does day-to-day work, `manager` handles webhooks, staff, export and backups. App API keys act as manager. |
+| Audit log | Every change via the API: who, what, when, IP (`GET /v1/audit`) |
+| Idempotency | `Idempotency-Key` header on POST returns the first result for 24h, so a double tap or retry can't double book |
+| Rate limits | Stored in the database, survive restarts |
+| Health | `/health` reports failed and overdue tasks and AI success in the last hour |
+
+### Email confirmation and verification (every situation)
+| Situation | What happens |
+|---|---|
+| Customer clicks confirm | Booked, confirmation with calendar invite, `booking.verified` event, email marked as proven |
+| Clicks again | "Already confirmed", nothing sent twice |
+| Has confirmed before | Later bookings skip verification |
+| Doesn't confirm in 45 min | One reminder email |
+| Doesn't confirm in 2h (or 30 min before the start) | Released, time goes back on sale, customer emailed with a link back |
+| Clicks after release, time still free | Confirmed anyway |
+| Clicks after release, time taken | "Sorry, that time has gone" plus free times that day |
+| Booking cancelled / time passed / visit completed | Clear page with a link to book again |
+| Bad or truncated link | "Link not valid" page |
+| Resend confirm link | `POST /v1/bookings/:id/resend-verification`, max 3 per hour |
+| Typo in email (gmial.com) | Booking and chat ask "Did you mean ...@gmail.com?" |
+| Disposable email | Refused politely |
+| Domain can't receive mail | Asked to double-check (MX lookup) |
+| Email bounces | Provider webhook `/webhooks/email-events` stops emails to that address and gives staff a "call to confirm" task |
+| Spam complaint | Unsubscribed |
+
+### Reminders, attendance and no-shows
+A reminder goes out `booking.reminder_hours` (default 24) before each booking, once per booking, with the manage link and policy. After the appointment staff get an "attended or no-show?" task. Completing it updates the booking and fires `booking.ended` for rulebook follow-ups (reviews, rebooking).
+
+### Privacy and data ownership
+`GET /v1/export` (manager) exports everything for the business. `GET /v1/contacts/:id/export` is a customer's own data. Deleting a customer keeps bookings and orders for the books but removes the personal details. `compliance.retention_days` (default 730) purges inactive customers automatically.
+
+### Webhooks
+One immediate attempt. If it fails, a `webhook.deliver` task retries for hours with backoff, signed with `x-engine-signature` and `x-engine-delivery` (use it to ignore duplicates).

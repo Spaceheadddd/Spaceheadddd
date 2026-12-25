@@ -106,8 +106,9 @@ function createBookings(db, books, engine) {
     }
     const perDay = db.prepare("SELECT COUNT(*) n FROM bookings b JOIN contacts c ON c.id = b.contact_id WHERE b.tenant_id = ? AND c.email = ? AND date(b.created_at) = date('now') AND b.status != 'cancelled'").get(tenant, (contact.email || "").toLowerCase()).n;
     if (contact.email && ["online", "agent"].includes(source) && perDay >= (c.max_bookings_per_customer_per_day || 3)) throw Object.assign(new Error("too many bookings for this customer today"), { status: 429 });
-    if (["online", "agent"].includes(source) && c.require_verification && status === "booked" && !verified) status = "pending";
     const { row } = engine.upsertContact(tenant, contact, source);
+    const cdata = JSON.parse(row.data || "{}");
+    if (["online", "agent"].includes(source) && c.require_verification && status === "booked" && !verified && !cdata.email_verified) status = "pending";
     const id = newId("bk");
     q.insert.run(id, tenant, row.id, svc.id, st.id, start, end, status, source, notes);
     db.prepare("UPDATE bookings SET manage_token = ? WHERE id = ?").run(crypto.randomBytes(16).toString("hex"), id);
@@ -165,18 +166,25 @@ function createBookings(db, books, engine) {
   async function email(tenant, id, kind) {
     const c = cfg(tenant), book = books[tenant], b = db.prepare("SELECT b.*, k.email, k.name FROM bookings b LEFT JOIN contacts k ON k.id = b.contact_id WHERE b.id = ?").get(id);
     if (!b?.email) return;
+    if (JSON.parse(db.prepare("SELECT data FROM contacts WHERE id = ?").get(b.contact_id)?.data || "{}").email_bounced) {
+      db.prepare("INSERT INTO messages (tenant_id, contact_id, channel, to_addr, subject, body, status, direction) VALUES (?,?,?,?,?,?,?, 'out')").run(tenant, b.contact_id, "email", b.email, kind, "not sent: email address bounced", "skipped (bounced)");
+      return;
+    }
     const base = process.env.PUBLIC_URL || "http://localhost:" + (process.env.PORT || 8787);
     const svc = c.services[b.service]?.name || b.service, when = human(b.start), who = c.staff.find((s) => s.id === b.staff)?.name;
     const manage = `${base}/m/${b.manage_token}`, pol = book.policies?.cancellation || (c.cancellation_hours ? `Please give ${c.cancellation_hours} hours notice to cancel or change.` : "");
-    const subject = { verify: `Please confirm your booking at ${book.name}`, confirmed: `Booking confirmed: ${svc}, ${when}`, cancelled: `Booking cancelled: ${svc}, ${when}`, rescheduled: `Booking moved: ${svc}, ${when}` }[kind];
+    const subject = { verify: `Please confirm your booking at ${book.name}`, confirmed: `Booking confirmed: ${svc}, ${when}`, cancelled: `Booking cancelled: ${svc}, ${when}`, rescheduled: `Booking moved: ${svc}, ${when}`, reminder: `Reminder: ${svc} ${when}`, verify_nudge: `Reminder: please confirm your booking at ${book.name}`, released: `We've released your unconfirmed booking at ${book.name}` }[kind];
     const lines = {
       verify: [`Hi ${b.name || "there"},`, `Please confirm your booking for ${svc}${who ? ` with ${who}` : ""} on ${when}:`, `${base}/v/${b.manage_token}`, "Unconfirmed bookings are released after 2 hours."],
       confirmed: [`Hi ${b.name || "there"},`, `You're booked in for ${svc}${who ? ` with ${who}` : ""} on ${when} at ${book.name}.`, `Change or cancel: ${manage}`, pol],
       cancelled: [`Hi ${b.name || "there"},`, `Your ${svc} booking on ${when} has been cancelled.`, b.late_cancel ? (book.policies?.late_cancellation_fee ? `As this was within the notice period, a late cancellation fee may apply: ${book.policies.late_cancellation_fee}.` : "") : "", `Book again any time: ${base}/demo/${tenant}`],
       rescheduled: [`Hi ${b.name || "there"},`, `Your booking has moved to ${when}.`, `Change or cancel: ${manage}`],
+      reminder: [`Hi ${b.name || "there"},`, `Just a reminder: ${svc}${who ? ` with ${who}` : ""} on ${when} at ${book.name}.`, `Can't make it? Change or cancel here: ${manage}`, pol],
+      verify_nudge: [`Hi ${b.name || "there"},`, `We're holding ${svc} on ${when} for you, but it isn't confirmed yet. Tap to confirm:`, `${base}/v/${b.manage_token}`, "If you didn't make this booking, you can ignore this email."],
+      released: [`Hi ${b.name || "there"},`, `We didn't get a confirmation for ${svc} on ${when}, so we've released the time.`, `Still want it? Tap here and we'll confirm it if it's still free: ${base}/v/${b.manage_token}`],
     }[kind].filter(Boolean).join("\n\n");
     let attachments;
-    if (kind === "confirmed" || kind === "rescheduled") {
+    if (kind === "confirmed" || kind === "rescheduled" || kind === "reminder") {
       const [y, mo, d] = b.start.slice(0, 10).split("-").map(Number), [h, mi] = b.start.slice(11).split(":").map(Number), [eh, em] = b.end.slice(11).split(":").map(Number);
       const ev = ics.createEvent({ start: [y, mo, d, h, mi], startInputType: "local", end: [y, mo, d, eh, em], endInputType: "local", title: `${svc} - ${book.name}`, description: `Manage: ${manage}`, uid: `${b.id}@growth-engine` });
       if (!ev.error) attachments = [{ filename: "booking.ics", content: ev.value, contentType: "text/calendar" }];
@@ -187,11 +195,47 @@ function createBookings(db, books, engine) {
   }
 
   // Customer clicks the link in the email.
+  // Confirm link from the email. Every situation gets a clear outcome:
+  // confirmed | already_confirmed | reconfirmed (expired but the time was still free) | expired_taken | cancelled | past | completed
   async function verify(token) {
-    const b = db.prepare("SELECT * FROM bookings WHERE manage_token = ?").get(token);
-    if (!b) throw Object.assign(new Error("link not valid"), { status: 404 });
-    if (b.status === "pending") { db.prepare("UPDATE bookings SET status = 'booked' WHERE id = ?").run(b.id); await email(b.tenant_id, b.id, "confirmed"); }
-    return view(q.get.get(b.tenant_id, b.id), cfg(b.tenant_id));
+    const b = db.prepare("SELECT * FROM bookings WHERE manage_token = ?").get(String(token || ""));
+    if (!b) throw Object.assign(new Error("This link isn't valid. It may have been copied incompletely."), { status: 404 });
+    const c = cfg(b.tenant_id), now = nowLocal(c.timezone), nowIso = `${now.date}T${fromMin(now.minutes)}`;
+    const markVerified = () => { const k = db.prepare("SELECT data FROM contacts WHERE id = ?").get(b.contact_id); if (!k) return; const d = JSON.parse(k.data || "{}"); d.email_verified = new Date().toISOString(); db.prepare("UPDATE contacts SET data = ? WHERE id = ?").run(JSON.stringify(d), b.contact_id); };
+    const out = (outcome, extra = {}) => ({ outcome, ...view(q.get.get(b.tenant_id, b.id), c), ...extra });
+    if (b.start < nowIso && ["pending", "cancelled"].includes(b.status)) return out("past");
+    if (b.status === "booked" || b.status === "arrived") { markVerified(); return out("already_confirmed"); }
+    if (["completed", "no_show"].includes(b.status)) return out("completed");
+    if (b.status === "pending") {
+      db.prepare("UPDATE bookings SET status = 'booked' WHERE id = ? AND status = 'pending'").run(b.id);
+      markVerified(); await email(b.tenant_id, b.id, "confirmed");
+      await engine.handleEvent(b.tenant_id, { type: "booking.verified", contact: { email: db.prepare("SELECT email FROM contacts WHERE id = ?").get(b.contact_id)?.email }, data: { booking_id: b.id } }).catch(() => {});
+      return out("confirmed");
+    }
+    if (b.status === "cancelled" && /not confirmed in time/.test(b.notes || "")) {
+      // Released for not confirming: if the time is still free, confirm it anyway.
+      const clash = q.overlap.get(b.tenant_id, b.staff, b.end, b.start, b.id)?.id;
+      if (!clash) {
+        db.prepare("UPDATE bookings SET status = 'booked', notes = 'confirmed after release' WHERE id = ?").run(b.id);
+        markVerified(); await email(b.tenant_id, b.id, "confirmed");
+        return out("reconfirmed");
+      }
+      markVerified();
+      const alt = [...new Set(availability(b.tenant_id, { date: b.start.slice(0, 10), service: b.service }).map((a) => a.start))].slice(0, 4);
+      return out("expired_taken", { alternatives: alt });
+    }
+    return out("cancelled");
+  }
+
+  // Send the confirm link again (limited, so it can't be used to spam someone).
+  async function resendVerification(tenant, id) {
+    const b = q.get.get(tenant, id);
+    if (!b) throw Object.assign(new Error("booking not found"), { status: 404 });
+    if (b.status !== "pending") return { sent: false, reason: `booking is ${b.status}` };
+    const n = db.prepare("SELECT COUNT(*) n FROM messages WHERE tenant_id = ? AND contact_id = ? AND subject LIKE 'Please confirm%' AND at > datetime('now','-1 hour')").get(tenant, b.contact_id).n;
+    if (n >= 3) return { sent: false, reason: "already sent 3 times this hour" };
+    await email(tenant, id, "verify");
+    return { sent: true };
   }
 
   // Cancel by customer (link or AI) or staff. Inside the notice period it is flagged as a late cancellation.
@@ -210,8 +254,22 @@ function createBookings(db, books, engine) {
   }
 
   // Release unconfirmed bookings after a while (run from the timer loop).
-  function releaseUnverified(hours = 2) {
-    return db.prepare("UPDATE bookings SET status = 'cancelled', notes = 'not confirmed in time' WHERE status = 'pending' AND created_at < datetime('now', ?)").run(`-${hours} hours`).changes;
+  // Unconfirmed bookings: one reminder after 45 minutes, released after `hours` (or 30 min before the start,
+  // whichever is sooner) so the time goes back on sale. The customer is told, with a way back.
+  async function releaseUnverified(hours = 2) {
+    let released = 0, nudged = 0;
+    for (const b of db.prepare("SELECT b.*, (julianday('now') - julianday(b.created_at)) * 1440 AS age FROM bookings b WHERE b.status = 'pending'").all()) {
+      const c = books[b.tenant_id]?.booking; if (!c) continue;
+      const now = nowLocal(c.timezone), minsToStart = (new Date(b.start + ":00") - new Date(`${now.date}T${fromMin(now.minutes)}:00`)) / 60000;
+      if (b.age >= hours * 60 || minsToStart <= 30) {
+        db.prepare("UPDATE bookings SET status = 'cancelled', notes = 'not confirmed in time' WHERE id = ? AND status = 'pending'").run(b.id);
+        await email(b.tenant_id, b.id, "released"); released++;
+        await seatWaiting(b.tenant_id);
+      } else if (b.age >= 45 && !db.prepare("SELECT 1 FROM messages WHERE contact_id = ? AND subject LIKE 'Reminder: please confirm%' AND at >= ?").get(b.contact_id, b.created_at)) {
+        await email(b.tenant_id, b.id, "verify_nudge"); nudged++;
+      }
+    }
+    return { released, nudged };
   }
 
   // A customer's upcoming bookings (for "cancel my booking", "move my appointment", and memory).
@@ -242,7 +300,7 @@ function createBookings(db, books, engine) {
   const view = (b, c) => b && ({ id: b.id, service: c.services[b.service]?.name || b.service, staff: c.staff.find((s) => s.id === b.staff)?.name || null, start: b.start, end: b.end, status: b.status, source: b.source, customer: b.name || undefined, notes: b.notes || undefined });
   // "anything Wednesday?" -> that date
   function dayFromText(tenant, text) { const w = parseWhen(text.replace(/\d{1,2}(:\d{2})?\s?(am|pm)/gi, "") + " 12pm", cfg(tenant).timezone); return w?.date || null; }
-  return { email, verify, cancel, releaseUnverified, upcoming, history, byToken: (t) => db.prepare("SELECT * FROM bookings WHERE manage_token = ?").get(t), dayFromText, availability, nextFree, create, walkIn, update, daySheet, ical, parseWhen: (t, text) => parseWhen(text, cfg(t).timezone) };
+  return { email, verify, resendVerification, cancel, releaseUnverified, upcoming, history, byToken: (t) => db.prepare("SELECT * FROM bookings WHERE manage_token = ?").get(t), dayFromText, availability, nextFree, create, walkIn, update, daySheet, ical, parseWhen: (t, text) => parseWhen(text, cfg(t).timezone) };
 }
 const human = (start) => new Date(start + ":00").toLocaleString("en-AU", { weekday: "long", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 module.exports = { createBookings, parseWhen, nowLocal };

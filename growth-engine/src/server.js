@@ -12,6 +12,12 @@ const { createBookings } = require("./bookings");
 const { createPayments } = require("./payments");
 const { simulate } = require("./simulate");
 const { globalMode, tenantMode } = require("./mode");
+const { createTasks } = require("./tasks");
+const { createSecurity } = require("./security");
+const { registerOps, deleteContact } = require("./ops");
+const { checkEmail } = require("./emailcheck");
+const guard = require("./guard");
+const webhooks = require("./webhooks");
 
 function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenants"), adminToken = process.env.ADMIN_TOKEN } = {}) {
   const books = loadAll(tenantsDir);
@@ -20,11 +26,53 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
   const bookings = createBookings(db, books, engine);
   const payments = createPayments(db, books, engine);
   const agent = createAgent(db, engine, books, bookings, payments);
+  const tasks = createTasks(db);
+  const security = createSecurity(db);
+  guard.useStore(security.rateLimit);
+  webhooks.setQueue(tasks);
+  const ops = registerOps({ db, books, engine, bookings, tasks, security });
   const ipOf = (c) => c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0].trim() || "local";
   const app = new Hono();
 
   app.onError((err, c) => err.name === "ZodError" ? c.json({ error: "invalid input", issues: err.issues }, 400) : c.json({ error: err.message, ...(err.alternatives ? { alternatives: err.alternatives } : {}) }, err.status || 500));
-  app.get("/health", (c) => c.json({ ok: true, mode: globalMode(), tenants: Object.keys(books) }));
+  app.get("/health", (c) => {
+    const failed = db.prepare("SELECT COUNT(*) n FROM tasks WHERE status = 'failed' AND updated_at > datetime('now','-1 day')").get().n;
+    const stuck = db.prepare("SELECT COUNT(*) n FROM tasks WHERE assignee = 'engine' AND status IN ('queued','retry') AND run_at < ?").get(Date.now() - 15 * 60e3).n;
+    const ai = db.prepare("SELECT COUNT(*) n, SUM(ok) ok FROM ai_calls WHERE at > datetime('now','-1 hour')").get();
+    return c.json({ ok: failed === 0 && stuck === 0, mode: globalMode(), tenants: Object.keys(books), tasks: { failed_24h: failed, overdue: stuck }, ai_last_hour: { calls: ai.n, ok: ai.ok || 0 } });
+  });
+
+  // Staff sign-in (staff screen, phone app). Sessions last 12 hours.
+  app.post("/staff/login", async (c) => {
+    const { tenant, email, password } = await c.req.json().catch(() => ({}));
+    if (!guard.rateLimit(`login:${ipOf(c)}`, 10, 15 * 60e3)) return c.json({ error: "too many attempts, try again in 15 minutes" }, 429);
+    const s = books[tenant] && security.login(tenant, email, password);
+    security.audit(tenant || "?", email || "?", s ? "staff.login" : "staff.login_failed", "", "", ipOf(c));
+    return s ? c.json(s) : c.json({ error: "email or password is incorrect" }, 401);
+  });
+  app.post("/staff/logout", (c) => { security.logout((c.req.header("authorization") || "").replace(/^Bearer\s+/i, "")); return c.json({ ok: true }); });
+  // Admin: first manager account for a business.
+  app.post("/admin/tenants/:tenant/staff", async (c) => {
+    if (!adminToken || c.req.header("authorization") !== `Bearer ${adminToken}`) return c.json({ error: "unauthorised" }, 401);
+    if (!books[c.req.param("tenant")]) return c.json({ error: "unknown tenant" }, 404);
+    return c.json(security.addStaff(c.req.param("tenant"), await c.req.json()), 201);
+  });
+  // Email provider bounce/complaint webhook (Resend, Postmark, SES...): stop emailing that address and tell staff.
+  app.post("/webhooks/email-events", async (c) => {
+    if (!process.env.EMAIL_WEBHOOK_TOKEN || c.req.query("token") !== process.env.EMAIL_WEBHOOK_TOKEN) return c.json({ error: "unauthorised" }, 401);
+    const ev = await c.req.json().catch(() => ({}));
+    const email = String(ev.email || ev.data?.to?.[0] || ev.Recipient || "").toLowerCase(), kind = String(ev.type || ev.RecordType || "bounce").toLowerCase();
+    if (!email) return c.json({ error: "no email" }, 400);
+    for (const k of db.prepare("SELECT * FROM contacts WHERE email = ?").all(email)) {
+      const d = JSON.parse(k.data || "{}");
+      if (/complain|spam/.test(kind)) { db.prepare("UPDATE contacts SET unsubscribed = 1 WHERE id = ?").run(k.id); d.email_complaint = new Date().toISOString(); }
+      else d.email_bounced = new Date().toISOString();
+      db.prepare("UPDATE contacts SET data = ? WHERE id = ?").run(JSON.stringify(d), k.id);
+      for (const b of db.prepare("SELECT id, start, service FROM bookings WHERE contact_id = ? AND status IN ('pending','booked') AND start >= date('now')").all(k.id))
+        tasks.add(k.tenant_id, { type: "contact.call", assignee: "staff", title: `Email to ${k.name || email} bounced. Call ${k.phone || "them"} to confirm ${b.service} ${b.start.replace("T", " ")}`, payload: { booking_id: b.id, contact_id: k.id, phone: k.phone }, idem_key: `bounce:${b.id}` });
+    }
+    return c.json({ ok: true });
+  });
 
   // Admin: create an API key for a connected app (protected by ADMIN_TOKEN).
   app.post("/admin/tenants/:tenant/keys", async (c) => {
@@ -51,6 +99,8 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
   const Chat = z.object({ email: z.string().email(), name: z.string().max(120).optional(), phone: z.string().max(40).optional(), text: z.string().min(1).max(2000), agent: z.string().optional(), human_token: z.string().optional(), website: z.string().max(0).optional() /* honeypot: bots fill it */ });
   app.post("/c/:tenant", async (c) => {
     const m = Chat.parse(await c.req.json());
+    const chk = await checkEmail(m.email);
+    if (!chk.ok) return c.json({ reply: chk.message, decision: "check_email", suggestion: chk.suggestion });
     const r = await agent.handleMessage(c.req.param("tenant"), { contact: { email: m.email, name: m.name, phone: m.phone }, text: m.text, agent: m.agent, ip: ipOf(c), human_token: m.human_token });
     return c.json({ reply: r.reply || "Thanks, a team member will get back to you shortly.", decision: r.decision, options: r.options, payment_url: r.payment_url });
   });
@@ -63,14 +113,29 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
   // Public online booking (website / booking page): see free times, book.
   app.get("/b/:tenant/availability", (c) => c.json(bookings.availability(c.req.param("tenant"), c.req.query())));
   const OnlineBook = z.object({ email: z.string().email(), name: z.string().max(120).optional(), phone: z.string().max(40).optional(), service: z.string(), start: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/), staff: z.string().optional() });
-  app.post("/b/:tenant/book", async (c) => { const b = OnlineBook.parse(await c.req.json()); return c.json(await bookings.create(c.req.param("tenant"), { contact: { email: b.email, name: b.name, phone: b.phone }, service: b.service, start: b.start, staff: b.staff, source: "online" }), 201); });
+  app.post("/b/:tenant/book", async (c) => { const b = OnlineBook.parse(await c.req.json());
+    const chk = await checkEmail(b.email); if (!chk.ok) return c.json({ error: chk.message, reason: chk.reason, suggestion: chk.suggestion }, 422); return c.json(await bookings.create(c.req.param("tenant"), { contact: { email: b.email, name: b.name, phone: b.phone }, service: b.service, start: b.start, staff: b.staff, source: "online" }), 201); });
   // Calendar feed for staff phones: /ical/<tenant>/<ical_token>.ics
   app.get("/ical/:tenant/:token", (c) => { const b = books[c.req.param("tenant")]; if (!b?.booking?.ical_token || c.req.param("token") !== b.booking.ical_token + ".ics") return c.text("not found", 404); return c.body(bookings.ical(b.tenant), 200, { "content-type": "text/calendar" }); });
 
   // Booking links from emails: confirm (verify), manage (view + cancel).
   const page = (title, body) => c_html(`<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>${title}</title><body style="font-family:system-ui;max-width:420px;margin:40px auto;padding:0 16px;color:#1d2733"><h2>${title}</h2>${body}</body>`);
   function c_html(h) { return h; }
-  app.get("/v/:token", async (c) => { const b = await bookings.verify(c.req.param("token")); return c.html(page("Booking confirmed", `<p>${b.service}${b.staff ? ` with ${b.staff}` : ""}<br>${b.start.replace("T", " at ")}</p><p>A confirmation with a calendar invite is on its way.</p>`)); });
+  app.get("/v/:token", async (c) => {
+    let b; try { b = await bookings.verify(c.req.param("token")); } catch (e) { return c.html(page("Link not valid", `<p>${e.message}</p><p>If you need help, reply to your booking email or contact the business directly.</p>`), 404); }
+    const what = `<p>${b.service}${b.staff ? ` with ${b.staff}` : ""}<br>${b.start.replace("T", " at ")}</p>`, again = `<p><a href="/demo/${b.tenant_id}">Book another time</a></p>`;
+    const pages = {
+      confirmed: ["Booking confirmed", `${what}<p>A confirmation with a calendar invite is on its way.</p>`],
+      already_confirmed: ["Already confirmed", `${what}<p>You're all set, nothing more to do.</p>`],
+      reconfirmed: ["Booking confirmed", `${what}<p>That time had been released, but it was still free, so it's yours. A confirmation is on its way.</p>`],
+      expired_taken: ["Sorry, that time has gone", `${what}<p>It wasn't confirmed in time and someone else has since booked it.</p>${b.alternatives?.length ? `<p>Still free that day: ${b.alternatives.map((s) => s.slice(11)).join(", ")}</p>` : ""}${again}`],
+      cancelled: ["This booking was cancelled", `${what}${again}`],
+      past: ["This time has passed", `${what}${again}`],
+      completed: ["Thanks for visiting", `${what}${again}`],
+    };
+    const [title, body] = pages[b.outcome] || pages.confirmed;
+    return c.html(page(title, body));
+  });
   app.get("/m/:token", (c) => {
     const b = bookings.byToken(c.req.param("token")); if (!b) return c.text("Link not valid", 404);
     return c.html(page("Your booking", `<p>${books[b.tenant_id].booking.services[b.service]?.name || b.service}<br>${b.start.replace("T", " at ")}<br>Status: ${b.status}</p>${["booked", "pending"].includes(b.status) ? `<form method=post action="/m/${b.manage_token}/cancel"><button style="padding:10px 16px">Cancel booking</button></form>` : ""}`));
@@ -104,10 +169,20 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
   // Everything under /v1 needs an API key, which fixes the tenant.
   app.use("/v1/*", async (c, next) => {
     const key = (c.req.header("authorization") || "").replace(/^Bearer\s+/i, "");
-    const row = key && db.prepare("SELECT tenant_id FROM api_keys WHERE hash = ?").get(hash(key));
-    if (!row) return c.json({ error: "invalid API key" }, 401);
-    c.set("tenant", row.tenant_id);
+    let actor, role;
+    if (key.startsWith("sess_")) { const s = security.session(key); if (!s) return c.json({ error: "session expired, please sign in again" }, 401); c.set("tenant", s.tenant_id); actor = `staff:${s.email}`; role = s.role; }
+    else { const row = key && db.prepare("SELECT tenant_id, label FROM api_keys WHERE hash = ?").get(hash(key)); if (!row) return c.json({ error: "invalid API key" }, 401); c.set("tenant", row.tenant_id); actor = `app:${row.label}`; role = "manager"; }
+    c.set("actor", actor); c.set("role", role);
+    const method = c.req.method, p = c.req.path;
+    const need = method === "GET" ? (/^\/v1\/(audit|export)/.test(p) ? "manager" : "readonly") : /^\/v1\/(webhooks|staff|system|export)/.test(p) ? "manager" : "staff";
+    if (!security.can(role, need)) return c.json({ error: `needs ${need} access` }, 403);
+    const idem = method === "POST" && c.req.header("idempotency-key");
+    if (idem) { const prev = security.idemGet(c.get("tenant"), idem); if (prev) return c.json(prev.body, prev.status, { "idempotent-replay": "true" }); }
     await next();
+    if (method !== "GET") {
+      security.audit(c.get("tenant"), actor, `${method} ${p}`, "", c.res.status, ipOf(c));
+      if (idem && c.res.status < 500) { try { security.idemPut(c.get("tenant"), idem, c.res.status, await c.res.clone().json()); } catch {} }
+    }
   });
 
   const Event = z.object({ type: z.string().min(1).max(80), contact: z.object({ email: z.string().email().optional(), phone: z.string().optional(), name: z.string().optional(), consent: z.boolean().optional() }).default({}), data: z.record(z.any()).default({}), source: z.string().optional() });
@@ -125,10 +200,7 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
     return row ? c.json({ ...publicContact(row), events: db.prepare("SELECT type, data, at FROM events WHERE contact_id = ? ORDER BY id").all(row.id), messages: db.prepare("SELECT channel, subject, status, at FROM messages WHERE contact_id = ? ORDER BY id").all(row.id), jobs: db.prepare("SELECT template, status, run_at FROM jobs WHERE contact_id = ? ORDER BY id").all(row.id) }) : c.json({ error: "not found" }, 404);
   });
   app.delete("/v1/contacts/:id", (c) => {  // privacy: delete on request
-    const t = c.get("tenant"), id = c.req.param("id");
-    for (const tbl of ["events", "jobs", "messages"]) db.prepare(`DELETE FROM ${tbl} WHERE tenant_id = ? AND contact_id = ?`).run(t, id);
-    const r = db.prepare("DELETE FROM contacts WHERE tenant_id = ? AND id = ?").run(t, id);
-    return c.json({ deleted: r.changes });
+    return c.json({ deleted: deleteContact(db, c.get("tenant"), c.req.param("id")) });
   });
 
   const Hook = z.object({ url: z.string().url(), events: z.array(z.string()).default(["*"]) });
@@ -167,13 +239,52 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
     return c.json(await simulate(db, agent, books, c.get("tenant"), personas));
   });
 
-  return { app, engine, agent, bookings, payments, db, books };
+  // Tasks: anything to be done, by the engine, a connected app (AI staff), or a person.
+  const TaskIn = z.object({ type: z.string().min(1).max(80), payload: z.record(z.any()).default({}), assignee: z.string().regex(/^(engine|staff|app:[\w.-]+)$/).default("engine"), run_at: z.string().optional(), delay: z.string().optional(), priority: z.number().int().min(1).max(9).default(5), max_attempts: z.number().int().min(1).max(20).default(5), repeat_every: z.string().optional(), idem_key: z.string().max(200).optional(), title: z.string().max(200).optional() });
+  const own = (c) => { const t = tasks.get(c.req.param("id")); if (!t || t.tenant_id !== c.get("tenant")) throw Object.assign(new Error("task not found"), { status: 404 }); return t; };
+  app.get("/v1/tasks", (c) => c.json(tasks.list(c.get("tenant"), c.req.query())));
+  app.post("/v1/tasks", async (c) => c.json(tasks.add(c.get("tenant"), { ...TaskIn.parse(await c.req.json()), created_by: c.get("actor") }), 201));
+  app.get("/v1/tasks/:id", (c) => c.json({ ...own(c), history: tasks.history(c.req.param("id")) }));
+  app.patch("/v1/tasks/:id", async (c) => { own(c); return c.json(tasks.update(c.req.param("id"), await c.req.json())); });
+  app.post("/v1/tasks/claim", async (c) => { const { assignee, types, limit = 5 } = await c.req.json(); if (!/^(app:[\w.-]+|staff)$/.test(assignee || "")) return c.json({ error: "assignee must be app:<name> or staff" }, 400); return c.json(tasks.claim(assignee, { tenantId: c.get("tenant"), types, limit: Math.min(50, limit), by: c.get("actor") })); });
+  app.post("/v1/tasks/:id/complete", async (c) => {
+    const t = own(c), result = await c.req.json().catch(() => ({}));
+    // Staff decisions that change data.
+    if (t.type === "attendance.check" && ["completed", "no_show"].includes(result.choice)) await bookings.update(c.get("tenant"), t.payload.booking_id, { status: result.choice });
+    return c.json(tasks.complete(t.id, result, { by: c.get("actor") }));
+  });
+  app.post("/v1/tasks/:id/fail", async (c) => { const t = own(c); const { error = "failed", retry = true } = await c.req.json().catch(() => ({})); return c.json(tasks.fail(t.id, error, { retry })); });
+  app.post("/v1/tasks/:id/cancel", (c) => { const t = own(c); return c.json(tasks.update(t.id, { status: "cancelled" })); });
+  app.get("/v1/inbox", (c) => c.json(tasks.list(c.get("tenant"), { assignee: "staff", status: "queued" })));
+
+  app.post("/v1/staff", async (c) => c.json(security.addStaff(c.get("tenant"), await c.req.json()), 201));
+  app.get("/v1/staff", (c) => c.json(db.prepare("SELECT id, email, name, role, active, created_at FROM staff WHERE tenant_id = ?").all(c.get("tenant"))));
+  app.patch("/v1/staff/:id", async (c) => { const { role, active } = await c.req.json(); if (role) db.prepare("UPDATE staff SET role = ? WHERE id = ? AND tenant_id = ?").run(role, c.req.param("id"), c.get("tenant")); if (active != null) { db.prepare("UPDATE staff SET active = ? WHERE id = ? AND tenant_id = ?").run(active ? 1 : 0, c.req.param("id"), c.get("tenant")); if (!active) db.prepare("DELETE FROM sessions WHERE staff_id = ?").run(c.req.param("id")); } return c.json({ ok: true }); });
+  app.get("/v1/audit", (c) => c.json(security.auditList(c.get("tenant"))));
+
+  // Data export (the business owns its data) and a customer's own data (privacy access request).
+  app.get("/v1/export", (c) => {
+    const t = c.get("tenant"), all = (tbl) => db.prepare(`SELECT * FROM ${tbl} WHERE tenant_id = ?`).all(t);
+    return c.json({ exported_at: new Date().toISOString(), tenant: t, contacts: all("contacts"), bookings: all("bookings"), orders: all("orders"), payments: all("payments"), events: all("events"), messages: all("messages"), tasks: all("tasks") });
+  });
+  app.get("/v1/contacts/:id/export", (c) => {
+    const t = c.get("tenant"), id = c.req.param("id"), row = db.prepare("SELECT * FROM contacts WHERE tenant_id = ? AND id = ?").get(t, id);
+    if (!row) return c.json({ error: "not found" }, 404);
+    const of = (tbl) => db.prepare(`SELECT * FROM ${tbl} WHERE tenant_id = ? AND contact_id = ?`).all(t, id);
+    return c.json({ contact: row, bookings: of("bookings"), orders: of("orders"), payments: of("payments"), messages: of("messages"), chats: of("agent_log") });
+  });
+  app.post("/v1/system/backup", async (c) => c.json(await tasks.handlers["system.backup"]({ tenant_id: c.get("tenant"), payload: {} })));
+  app.post("/v1/bookings/:id/resend-verification", async (c) => c.json(await bookings.resendVerification(c.get("tenant"), c.req.param("id"))));
+  app.post("/v1/email/check", async (c) => c.json(await checkEmail((await c.req.json()).email)));
+
+  return { app, engine, agent, bookings, payments, db, books, tasks, security, ops };
 }
 
 if (require.main === module) {
-  const { app, engine, bookings } = createApp();
+  const { app, engine, tasks, ops } = createApp();
   engine.startTimers();
-  setInterval(() => bookings.releaseUnverified(2), 5 * 60e3);
+  ops.ensureSchedules();
+  tasks.start(Number(process.env.TASK_TICK_MS || 5000));
   const port = Number(process.env.PORT || 8787);
   serve({ fetch: app.fetch, port }, () => console.log(`Growth engine on http://localhost:${port}`));
 }
