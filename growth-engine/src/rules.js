@@ -56,6 +56,9 @@ const Rulebook = z.object({
   catalog: z.any().optional(),          // menu: { sample, currency, categories: [{ name, items: [{ id, name, price|price_from, minutes, description, benefits, options, deposit }] }] }
   catalog_file: z.string().optional(),  // or load the business's own JSON/CSV
   faqs: z.array(z.object({ q: z.string(), a: z.string() })).default([]),
+  // Who we are: used for welcomes and "tell me about you" questions.
+  about: z.object({ tagline: z.string().optional(), who: z.string().optional(), what: z.string().optional(), why: z.string().optional(), team: z.string().optional(),
+    approach: z.string().optional(), different: z.array(z.string()).optional(), for_who: z.string().optional(), first_visit: z.string().optional(), location: z.string().optional(), sample: z.boolean().optional() }).optional(),
   policies: z.record(z.string()).optional(),   // cancellation, late_cancellation_fee, deposit, parking ...
   billing: z.record(z.union([z.string(), z.boolean()])).optional(), // health funds, HICAPS, Medicare, bulk billing, NDIS, DVA ...
   limits: z.record(z.number()).optional(),
@@ -98,6 +101,7 @@ function loadAll(dir) {
     const cat = require("./catalog");
     if (b.catalog_file) b.catalog = cat.loadFile(path.resolve(dir, b.catalog_file));
     if (b.catalog === "sample") b.catalog = cat.sampleFor(b.niche || "");
+    if (!b.about && b.catalog?.sample) b.about = cat.sampleAbout(b.niche || "", b.name);
     if (b.billing === undefined && b.catalog?.sample && /clinic|physio|podiat|chiro|health/.test(b.niche || "")) b.billing = { ...cat.SAMPLE_BILLING.clinic, note: "sample - confirm with the business" };
     if (b.booking && b.catalog && !Object.keys(b.booking.services).length) b.booking.services = cat.servicesFromCatalog(b.catalog);
     if (b.booking && !Object.keys(b.booking.services).length) throw new Error(`Rulebook ${f}: booking needs services (or a catalog with minutes)`);

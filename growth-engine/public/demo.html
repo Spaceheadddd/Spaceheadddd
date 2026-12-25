@@ -33,7 +33,7 @@ const buttons = (opts) => { const w = document.createElement("div"); w.className
 fetch("/demo-info/" + tenant).then(r => r.json()).then(i => {
   document.getElementById("title").textContent = i.name; document.title = i.name + " - receptionist demo";
   if (i.from_website) document.getElementById("note").textContent = "Demo built from this business's public website to show what a receptionist could do for them. Not affiliated with or endorsed by the business. Nothing you type is sent to them.";
-  add("ai", `Hi! I'm the AI receptionist for ${i.name}. Ask me anything or I can help you book.`);
+  add("ai", `Hi, welcome to ${i.name.replace(/ \(demo\)$/, "")}! I'm the AI receptionist. Ask me anything about us, what we do and what it costs, or I can find you a time.`);
   for (const q of ["What do you offer?", "What are your hours?", "Can I book an appointment?", "How much does it cost?"]) {
     const b = document.createElement("button"); b.textContent = q; b.onclick = () => send(q); document.getElementById("chips").appendChild(b);
   }

@@ -118,7 +118,7 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
 ${publicTenants().map((b) => `<div style="background:#fff;border:1px solid #e3e7ee;border-radius:12px;padding:12px 14px;margin:10px 0"><b>${b.name}</b><br><span style="color:#5e6468;font-size:13px">${b.niche}${b.calendar ? " &middot; calendar" : ""}${b.ordering ? " &middot; orders" : ""}</span><br>${b.chat ? `<a href="/demo/${b.id}">Chat as a customer</a> &middot; ` : ""}<a href="/staff#${b.id}">Staff screen</a></div>`).join("")}
 <p style="color:#5e6468;font-size:13px">Staff login: manager@demo.test with the test password.</p></body>`));
   app.get("/demo/:tenant", (c) => (books[c.req.param("tenant")]?.agents ? c.html(demoHtml) : c.text("No demo for this business", 404)));
-  app.get("/demo-info/:tenant", (c) => { const b = books[c.req.param("tenant")]; return b ? c.json({ name: b.name, niche: b.niche, from_website: !!b.private_demo }) : c.json({ error: "not found" }, 404); });
+  app.get("/demo-info/:tenant", (c) => { const b = books[c.req.param("tenant")]; return b ? c.json({ name: b.name, niche: b.niche, from_website: !!b.private_demo, tagline: b.about?.tagline || null }) : c.json({ error: "not found" }, 404); });
 
   // Public online booking (website / booking page): see free times, book.
   app.get("/b/:tenant/availability", (c) => c.json(bookings.availability(c.req.param("tenant"), c.req.query())));

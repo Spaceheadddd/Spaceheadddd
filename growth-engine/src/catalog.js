@@ -130,8 +130,30 @@ function items(catalog) { return (catalog?.categories || []).flatMap((c) => c.it
 function priceText(i) { return i.price != null ? money(i.price) : i.price_from != null ? `from ${money(i.price_from)}` : "price on request"; }
 
 // Text block for the AI prompt.
+// Sample "about us" per niche for demos (marked sample). Real clients fill in their own, or the site builder extracts it.
+const ABOUT = {
+  clinic: { who: "a small, locally owned physio clinic run by experienced physiotherapists", what: "assessment and hands-on treatment for back and neck pain, sports injuries, post-surgery rehab and work injuries, plus a clear plan you can follow at home", why: "we started it because too many people were getting a ten-minute appointment and a sheet of exercises; we'd rather take the time to find the real cause and get you back to what you love", team: "Kim (sports and running injuries) and Raj (back, neck and desk-related pain)", approach: "a proper 45-minute first session, hands-on treatment from day one, and no locking you into long packages", different: ["longer first appointments", "claim on the spot with HICAPS", "early, late and Saturday times"], for_who: "office workers, weekend sport people, tradies and anyone who's been told to 'just rest it'", first_visit: "we chat about what's going on, assess how you move, start treatment the same session and give you a simple plan" },
+  spa: { who: "a calm, locally owned day spa", what: "massage, facials and pamper packages, gift vouchers and couples treatments", why: "we wanted a place where people actually switch off, not a rushed treatment between appointments", team: "Mia and Leah, both qualified therapists with over ten years between them", approach: "unhurried treatments, warm robes, tea after, and no hard sell on products", different: ["private double room for couples", "pregnancy massage from 13 weeks", "vouchers emailed instantly"], for_who: "anyone who needs a proper break, and people buying a gift that's actually used" },
+  massage: { who: "a remedial massage practice run by qualified therapists", what: "remedial, sports and relaxation massage, cupping and trigger-point work", why: "to actually fix tight, sore bodies, not just a nice rub", team: "qualified remedial therapists", approach: "we ask where it hurts and what you do all day, then work on the cause", different: ["health fund claims on the spot", "early and Saturday times"], for_who: "desk workers, tradies and sport people" },
+  beauty: { who: "a friendly local brow, lash and skin studio", what: "brow shaping and lamination, lash lifts and extensions, tints and skin treatments", why: "we love giving people that 'I feel like me again' moment", team: "a small team of trained brow and lash artists", approach: "we talk through the look you want first, and never over-do it", different: ["patch tests for tints", "natural-looking results"], for_who: "anyone with an event coming up or who just wants low-maintenance brows and lashes" },
+  hair: { who: "a relaxed, locally owned hair salon", what: "cuts, colour, balayage, foils, blow-dries and treatments", why: "we believe great hair should be easy to live with, not a weekly battle", team: "senior stylists and colour specialists", approach: "a proper consult first, and free strand tests before big colour changes", different: ["low-maintenance colour", "free colour consults"], for_who: "anyone wanting a refresh or a big change without the stress" },
+  barber: { who: "a laid-back local barbershop", what: "fades, classic cuts, beard trims and hot towel shaves", why: "a good cut and a good chat, without the fuss", team: "experienced barbers", approach: "quick, sharp and consistent", different: ["online booking", "walk-ins when there's a gap"], for_who: "anyone who wants a sharp cut without waiting around" },
+  dental: { who: "a friendly local family dental clinic", what: "check-ups and cleans, fillings, emergency appointments, kids' dentistry and whitening", why: "we know a lot of people are nervous about the dentist, so we make it calm, gentle and judgement-free", team: "dentists and hygienists who are great with nervous patients", approach: "we explain everything before we do it, and you can stop any time", different: ["nervous patients welcome", "health fund claims on the spot", "payment plans"], for_who: "families, people who haven't been in a while, and anyone with a sore tooth" },
+  vet: { who: "a locally owned vet clinic that treats every pet like family", what: "check-ups, vaccinations, desexing, dental care and puppy and kitten visits", why: "we got into this because we love animals, and we want owners to feel looked after too", team: "vets and nurses who have pets of their own", approach: "unrushed consults and clear costs before any treatment", different: ["puppy and kitten packages", "clear estimates upfront"], for_who: "dog, cat and small animal owners" },
+  restaurant: { who: "a relaxed local kitchen", what: "fresh, generous food for dine-in, pickup and delivery, plus share banquets for groups", why: "good food you'd actually want to come back for, at prices that make sense", team: "a small kitchen team who cook everything fresh", approach: "local produce where we can, and happy to adjust for dietary needs", different: ["gluten-free and vegetarian options", "kids happily fed", "pickup and local delivery"], for_who: "families, date nights, and anyone who can't be bothered cooking" },
+};
+function sampleAbout(niche, name) {
+  const k = /day ?spa|wellness/.test(niche) ? "spa" : /massage/.test(niche) ? "massage" : /brow|lash|beauty|skin|nail/.test(niche) ? "beauty" : /hair/.test(niche) ? "hair" : /barber/.test(niche) ? "barber" : /dent/.test(niche) ? "dental" : /vet|animal/.test(niche) ? "vet" : /restaurant|cafe/.test(niche) ? "restaurant" : /clinic|physio|chiro|osteo|podiat|health/.test(niche) ? "clinic" : null;
+  return k ? { ...ABOUT[k], tagline: `${name}: ${ABOUT[k].who}`, sample: true } : undefined;
+}
+
 function describe(book) {
   const cat = book.catalog, out = [];
+  if (book.about) {
+    const a = book.about;
+    out.push(`ABOUT US${a.sample ? " (sample profile for this demo)" : ""}:`, ...[["Who we are", a.who], ["What we do", a.what], ["Why we do it", a.why], ["Team", a.team], ["How we work", a.approach], ["Who we're great for", a.for_who], ["First visit", a.first_visit], ["Where", a.location]].filter(([, v]) => v).map(([k, v]) => `- ${k}: ${v}`));
+    if (a.different?.length) out.push(`- What makes us different: ${a.different.join("; ")}`);
+  }
   if (cat) {
     out.push(`MENU${cat.sample ? " (SAMPLE PRICES for this demo - say prices are examples if asked)" : ""}:`);
     for (const c of cat.categories) {
@@ -169,4 +191,4 @@ function servicesFromCatalog(catalog) {
   return Object.fromEntries(items(catalog).filter((i) => i.minutes > 0).map((i) => [i.id, { name: i.name, minutes: i.minutes, price: i.price ?? i.price_from, deposit: i.deposit }]));
 }
 
-module.exports = { sampleFor, loadFile, describe, menuOptions, items, priceText, servicesFromCatalog, SAMPLE_BILLING, SAMPLE_FAQS };
+module.exports = { sampleAbout, ABOUT, sampleFor, loadFile, describe, menuOptions, items, priceText, servicesFromCatalog, SAMPLE_BILLING, SAMPLE_FAQS };
