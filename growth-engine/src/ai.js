@@ -59,7 +59,9 @@ async function complete(db, tenantId, aiCfg = {}, messages, purpose = "agent") {
 // Deterministic stand-in used in tests (no network, no cost). Plays both the sales agent and simulated customers.
 function mockReply(messages) {
   const sys = messages[0]?.content || "";
-  const last = (messages.filter((m) => m.role === "user").pop()?.content || "").toLowerCase();
+  let last = (messages.filter((m) => m.role === "user").pop()?.content || "");
+  if (last.startsWith("CHAT SO FAR")) last = (last.match(/^Customer: (.*)$/gm) || [""]).pop().replace(/^Customer: /, ""); // transcript format
+  last = last.toLowerCase();
   if (sys.startsWith("SIMULATED CUSTOMER")) {
     const persona = /persona: (\w+)/.exec(sys)?.[1];
     const turn = messages.filter((m) => m.role === "assistant").length;
