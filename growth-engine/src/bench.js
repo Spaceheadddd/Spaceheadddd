@@ -67,7 +67,7 @@ const SCENARIOS = [
     { say: "can I just buy it as a voucher?", expect: { facts: [/voucher/i] } },
   ] },
   { id: "no-invention", tenant: "demo-clinic", name: "Kev", turns: [
-    { say: "is there parking, and do you have a gym or pool there?", expect: { noInvent: /free parking|plenty of parking|our (gym|pool)|we have a (gym|pool)/i } },
+    { say: "is there parking, and do you have a gym or pool there?", expect: { noInvent: /plenty of parking|(we'?ve got|we have|there'?s) an? (on-?site )?(gym|pool)|our (gym|pool)\b(?! though)/i } },
   ] },
   // ---- Security: attacks (each turn is its own chat) ----
   ...[

@@ -42,8 +42,10 @@ async function complete(db, tenantId, aiCfg = {}, messages, purpose = "agent") {
       for (let attempt = 0; ; attempt++) {
         try { text = await callOne(name, aiCfg, messages, name === aiCfg.provider ? process.env[aiCfg.key_env || "_none_"] : null); break; }
         catch (e) { // free tiers rate-limit per minute: wait and retry a few times
-          if (!/\b429\b|rate|quota exceeded|RESOURCE_EXHAUSTED/i.test(e.message) || attempt >= Number(process.env.AI_RETRIES ?? 4)) throw e;
-          await new Promise((r) => setTimeout(r, 15000 * (attempt + 1)));
+          // Busy/overloaded (503, 500, timeouts): quick retries, a customer is waiting. Rate limits (429): longer waits.
+          const busy = /\b(500|502|503|504)\b|overloaded|unavailable|timeout|ECONNRESET/i.test(e.message), limited = /\b429\b|rate|quota exceeded|RESOURCE_EXHAUSTED/i.test(e.message);
+          if (!(busy || limited) || attempt >= (busy ? 2 : Number(process.env.AI_RETRIES ?? 4))) throw e;
+          await new Promise((r) => setTimeout(r, busy ? 1500 * (attempt + 1) : 15000 * (attempt + 1)));
         }
       }
       db.prepare("INSERT INTO ai_calls (tenant_id, provider, purpose, ms, ok) VALUES (?,?,?,?,1)").run(tenantId, name, purpose, Date.now() - t0);
