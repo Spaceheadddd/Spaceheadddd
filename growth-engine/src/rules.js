@@ -37,6 +37,7 @@ const Rulebook = z.object({
   mode: z.enum(["test", "shadow", "live"]).default("test"),
   ai: z.object({ provider: z.string().optional(), model: z.string().optional(), key_env: z.string().optional(), fallback: z.array(z.string()).optional() }).default({}),
   booking: z.object({
+    require_fields: z.array(z.string()).optional(),
     timezone: z.string().default("Australia/Sydney"),
     hours: z.record(z.string()),                        // { mon: "09:00-17:00", sun: "closed" }
     services: z.record(z.object({ name: z.string(), minutes: z.number().int().positive(), price: z.number().optional(), deposit: z.number().optional() })).default({}),

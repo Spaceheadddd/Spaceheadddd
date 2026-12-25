@@ -11,7 +11,7 @@ const CLINICAL_ADVICE = /\b(diagnos\w*|what (is|'s) (wrong|causing)|what('?s| is
 const COMPLAINT = /\b(lawyer|legal action|sue|refund|chargeback|complain\w*|not happy|disgusted|ombudsman|rip ?off|scam)\b/i;
 const BOT_QUESTION = /\b(are you (a |an )?(bot|ai|robot|real person|human))\b/i;
 const CLAIMS_BOOKED = /you'?re (all )?(booked|confirmed)|booking (is )?confirmed|see you (then|on)/i;
-const ACTIONS = ["none", "show_options", "offer_times", "book", "cancel", "reschedule", "pay", "order", "send_link", "handover"];
+const ACTIONS = ["collect_details", "none", "show_options", "offer_times", "book", "cancel", "reschedule", "pay", "order", "send_link", "handover"];
 
 const isClinic = (b) => /clinic|physio|podiat|chiro|osteo|dent|health|medical|psych|vet|rehab|physical/.test(b.niche || "");
 
@@ -61,6 +61,9 @@ const PLAYBOOKS = {
   clinic: P("A caring, efficient clinic receptionist.", "Brief, kind chat about their day.",
     "Empathise, recommend the right appointment type and explain it, answer cost and claiming from the facts.", "A follow-up booking.", "diagnose."),
 };
+// Details the engine must have before it books. Rulebook can override with booking.require_fields.
+const FIELD_Q = { name: "your full name", phone: "the best mobile number", email: "your email for the confirmation", health_fund: "whether you have private health cover (and which fund), or if it's Medicare, NDIS, DVA or WorkCover", pet_name: "your pet's name", pet_type: "what kind of animal and breed", party_size: "how many people", new_patient: "whether you've been to us before" };
+const requiredFields = (b) => b.booking?.require_fields || ({ physio: ["name", "phone", "email", "health_fund", "new_patient"], dental: ["name", "phone", "email", "health_fund", "new_patient"], clinic: ["name", "phone", "email", "health_fund"], vet: ["name", "phone", "email", "pet_name", "pet_type"], restaurant: ["name", "phone", "party_size"] }[nicheKey(b)] || ["name", "phone", "email"]);
 const nicheKey = (b) => { const n = (b.niche || "").toLowerCase();
   return /day ?spa|wellness/.test(n) ? "spa" : /massage/.test(n) ? "massage" : /brow|lash|beauty|skin|nail|wax/.test(n) ? "beauty" : /hair/.test(n) ? "hair" : /barber/.test(n) ? "barber"
     : /physio|chiro|osteo|podiat|rehab|physical/.test(n) ? "physio" : /dent/.test(n) ? "dental" : /vet|animal/.test(n) ? "vet" : /restaurant|cafe|bar|bistro/.test(n) ? "restaurant" : /clinic|health/.test(n) ? "clinic" : ""; };
@@ -70,6 +73,9 @@ function systemPrompt(book, a, ctx) {
   return [
     `You are ${a.role} for ${book.name}, chatting with a customer. You are an AI assistant and say so if asked, but you sound like a real, friendly local who works there: relaxed, warm, a little cheeky where it fits, plain Australian English ("no worries", "lovely"), contractions, no emojis, no corporate phrases ("I'd be happy to assist"), no lists unless showing options. Usually 1-2 short sentences, like texting.`,
     `HOW A GOOD CONVERSATION GOES (you are a person first, a seller second): 0) If they open with small talk, a feeling or a joke ("what a week", "I'm NOT cooking"), your first words must respond to that like a friend would ("Ha, say no more - we've got you."), then business. 1) Respond to what they actually said like a person would (react, empathise, or have a laugh with them) before anything else. 2) Ask ONE question to understand them (what's it for, what's bugging them, any occasion). 3) Only once you understand, recommend the best fit and explain it in plain words: what happens, what's included, why it suits them, price. 4) Then gently offer specific times. Don't push a booking in every message; never ask to book in your first reply unless they asked to book. If they're just chatting or asking questions, answer and keep the chat going. Light humour is good (never about pain, illness, grief or complaints). Vary your wording; don't open every message with "I'd recommend". Mention at most one upsell per conversation, and drop it if they say no. Never invent anything.`,
+    `CUSTOMER DETAILS: before a booking can be made you need: ${requiredFields(book).map((f) => FIELD_Q[f] || f).join(", ")}. Known so far: ${ctx.known || "nothing"}. Whenever the customer gives any of these, return them in "details" (keys: ${requiredFields(book).join(", ")}). Ask for missing ones naturally, one or two at a time, once they want to book - not before.`,
+    isClinic(book) ? `INSURANCE: when cover comes up, ask which fund they're with. Say whether the clinic accepts it (from BILLING), that they can claim on the spot with HICAPS if listed, and that the exact rebate depends on their level of extras cover - their fund can confirm it, and we can give them the item number. For Medicare, ask if their GP has given them a Chronic Disease Management (care plan) referral; without one there's no Medicare rebate. For NDIS ask if they're self-, plan- or agency-managed. For DVA or WorkCover, they'll need the referral or claim number. Never guess a rebate amount.` : "",
+    `Read the whole chat before replying. Never tell the customer they didn't say something - if unsure, just ask. Never say a booking is made unless the system confirms it.`,
     `Goal: ${a.goal}. You are the STAFF member. Never write as if you were the customer (never "I'll take", "I'd like to order").`,
     playbookFor(book, a) ? `HOW TO TALK HERE:\n${playbookFor(book, a)}` : "",
     `FACTS:\n${a.facts || ""}\n${catalog.describe(book)}`,
@@ -119,6 +125,16 @@ function createAgent(db, engine, books, bookings, payments) {
       if (past.length) out.push(`Bookings: ${past.map((b) => `${b.service}${b.staff ? ` with ${b.staff}` : ""} ${fmtShort(b.start)} (${b.status})`).join("; ")}`);
     }
     return out.join("\n");
+  }
+  function details(contact) { const d = JSON.parse(contact.data || "{}").details || {}; return { name: contact.name, phone: contact.phone, email: contact.email, ...d }; }
+  function missingFields(book, contact) { const d = details(contact); return requiredFields(book).filter((f) => !d[f] || String(d[f]).trim() === ""); }
+  function knownText(contact) { const d = details(contact); return Object.entries(d).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join(", "); }
+  function saveDetails(contact, det) {
+    const data = JSON.parse(contact.data || "{}"); data.details = { ...(data.details || {}) };
+    for (const [k, v] of Object.entries(det)) if (v != null && String(v).trim() && String(v).length < 200 && !/unknown|not (given|provided)|n\/a/i.test(String(v))) data.details[k] = String(v).trim();
+    if (data.details.name && !contact.name) { db.prepare("UPDATE contacts SET name = ? WHERE id = ?").run(data.details.name, contact.id); contact.name = data.details.name; }
+    if (data.details.phone) { try { db.prepare("UPDATE contacts SET phone = ? WHERE id = ?").run(data.details.phone, contact.id); contact.phone = data.details.phone; } catch {} }
+    db.prepare("UPDATE contacts SET data = ? WHERE id = ?").run(JSON.stringify(data), contact.id); contact.data = JSON.stringify(data);
   }
   function remember(contact, note) {
     if (!note || note.length > 200) return;
@@ -187,7 +203,7 @@ function createAgent(db, engine, books, bookings, payments) {
 
     let out, provider;
     try {
-      const r = await complete(db, tenantId, book.ai, [{ role: "system", content: systemPrompt(book, { ...cfg, facts }, { calendar, memory: memoryFor(tenantId, contact) }) },
+      const r = await complete(db, tenantId, book.ai, [{ role: "system", content: systemPrompt(book, { ...cfg, facts }, { calendar, memory: memoryFor(tenantId, contact), known: knownText(contact) }) },
         ...turns.map((t) => ({ role: t.direction === "in" ? "user" : "assistant", content: t.body }))], "agent");
       provider = r.provider; out = parse(r.text);
       if (!out) {
@@ -199,6 +215,10 @@ function createAgent(db, engine, books, bookings, payments) {
     }
     if (!out) return finish("held_for_approval", null, "none", 0, "AI reply was not valid JSON", provider);
     if (out.remember) remember(contact, out.remember);
+    if (out.details && typeof out.details === "object") saveDetails(contact, out.details);
+    // A booking waiting on details: book it once everything is in.
+    const pend = JSON.parse(contact.data || "{}").pending_booking;
+    if (pend && !missingFields(book, contact).length && !["cancel", "reschedule", "book", "order", "pay"].includes(out.action)) { out.action = "book"; out.time ||= pend.time; out.service ||= pend.service; }
 
     // Hard rules that override the AI.
     if (isClinic(book) && CLINICAL_ADVICE.test(text) && out.action !== "book")
@@ -265,6 +285,14 @@ function createAgent(db, engine, books, bookings, payments) {
     }
 
     if (action === "book") {
+      const missing = missingFields(book, contact);
+      if (missing.length) {
+        const data = JSON.parse(contact.data || "{}"); data.pending_booking = { time: out.time || data.pending_booking?.time, service: out.service || data.pending_booking?.service };
+        db.prepare("UPDATE contacts SET data = ? WHERE id = ?").run(JSON.stringify(data), contact.id); contact.data = JSON.stringify(data);
+        const ask = missing.slice(0, 2).map((f) => FIELD_Q[f] || f).join(" and ");
+        const lead = reply && !CLAIMS_BOOKED.test(reply) && !/passed|request/i.test(reply) ? reply.replace(/\?$/, ".") + " " : "Lovely, ";
+        return finish("sent", `${lead}To lock in ${data.pending_booking.time || "that"}${data.pending_booking.service ? ` for ${data.pending_booking.service}` : ""}, can I grab ${ask}?`, "collect_details", out.confidence, `waiting for: ${missing.join(", ")}`, provider);
+      }
       if (!inbound.some((m) => /\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b|\d{1,2}(:\d{2})?\s?(am|pm)|tomorrow|today|tonight/i.test(m)))
         return finish("held_for_approval", reply, action, out.confidence, "booking without a day/time from the customer", provider);
       if (calendar) {
@@ -276,6 +304,7 @@ function createAgent(db, engine, books, bookings, payments) {
         try {
           const wanted = book.booking.staff.find((s) => new RegExp(`\\b${s.name.split(" ")[0]}\\b`, "i").test(text));
           const b = await bookings.create(tenantId, { contact: { email: contact.email, name: contact.name }, service: svcId, start: `${when.date}T${when.time}`, staff: wanted?.id, source: "agent" });
+          { const d = JSON.parse(contact.data || "{}"); if (d.pending_booking) { delete d.pending_booking; db.prepare("UPDATE contacts SET data = ? WHERE id = ?").run(JSON.stringify(d), contact.id); contact.data = JSON.stringify(d); } }
           let extra = "", pay = null;
           const dep = svcs[svcId].deposit;
           if (dep && payments && book.payments_enabled) { pay = await payments.link(tenantId, { contact_id: contact.id, booking_id: b.id, amount: dep, description: `Deposit: ${b.service}` }); extra = ` To lock it in, please pay the $${dep} deposit here: ${pay.url}`; }

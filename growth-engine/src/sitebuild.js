@@ -86,8 +86,11 @@ async function build(url, { name, niche = "general", db, outDir = path.join(__di
   const book = {
     tenant: slug, name, niche, mode: "test", source_site: home.url, built_at: new Date().toISOString(),
     agents: { receptionist: { preset: "receptionist", facts } },
-    ...(x.prices.length < 3 || /restaurant|cafe/.test(niche || "") ? { catalog: "sample" } : {}),
+    catalog: "sample",
     ...(/restaurant|cafe/.test(niche || "") ? { ordering: { pickup: true, dine_in: true, delivery: true, delivery_fee: 6, min_order: 30, prep_minutes: 25 }, payments_enabled: true } : {}),
+    ...(/restaurant|cafe/.test(niche || "") ? {} : { payments_enabled: true, booking: { hours: { mon: "09:00-17:30", tue: "09:00-17:30", wed: "09:00-19:00", thu: "09:00-19:00", fri: "09:00-17:00", sat: "08:30-12:30", sun: "closed" },
+      staff: [{ id: "a", name: "Alex" }, { id: "b", name: "Jordan" }], cancellation_hours: 24, closed_dates: ["2026-12-25", "2026-12-26", "2027-01-01", "2027-01-26"] },
+      policies: { cancellation: "Please give 24 hours notice to cancel or change (sample policy for this demo)." } }),
     states: ["new", "captured", "chatting", "booked", "completed", "lost"],
     templates: { booking_request: { subject: "Booking request received, {{name}}", body: "Thanks {{name}}, we've noted {{time}}. The team will confirm shortly." } },
     events: { "booking.created": [{ set_state: "booked" }, { send: "booking_request" }], "agent.handover": [{ set_state: "chatting" }] },

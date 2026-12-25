@@ -39,22 +39,41 @@ async function run(picks, outFile) {
     r.sample_prices = !!book.catalog?.sample;
     const convo = [];
     const email = `showcase-${r.niche}@test.invalid`;
-    for (let turn = 0; turn < 7; turn++) {
-      const sys = `You are role-playing a real customer chatting on a business's website chat. Persona: ${PERSONAS[r.niche]}\nWrite ONLY your next message as this customer: natural, casual, 1-2 sentences, like texting. Real people make small talk and jokes, so do that naturally, especially in your first message. React to what the business said. Don't repeat yourself. When your goal is done (booked, or you've decided), write a short friendly sign-off and then [END] on its own.`;
-      const msgs = [{ role: "system", content: sys }, { role: "user", content: `(Chat with ${r.name} is open.${convo.length ? "" : " Write your first message."})` },
-        ...convo.map((m) => ({ role: m.who === "customer" ? "assistant" : "user", content: m.text }))];
-      let say = (await complete(db, "showcase", {}, msgs, "showcase-customer")).text.trim().replace(/^["']|["']$/g, "");
-      const end = say.includes("[END]"); say = say.replace("[END]", "").trim();
-      if (say) convo.push({ who: "customer", text: say });
-      if (end || !say) break;
-      const a = await app.agent.handleMessage(r.slug, { contact: { email, name: PERSONAS[r.niche].split(",")[0] }, text: say });
-      convo.push({ who: "agent", text: a.reply || `(${a.decision}: ${a.reason})`, decision: a.decision, action: a.action, options: a.options });
-      process.stdout.write(".");
-      if (a.decision === "handed_over") break;
+    const who = PERSONAS[r.niche].split(",")[0];
+    const DETAILS = `If asked for details: mobile 0412 345 678, email ${who.toLowerCase()}@example.com${r.niche === "physio" || r.niche === "dental" ? ", private health with Bupa (mid extras), never been to this clinic before" : ""}${r.niche === "vet" ? ", pet is Biscuit, a cavoodle" : ""}${r.niche === "massage" ? ", health fund is HCF" : ""}. Only give them when asked.`;
+    const talk = async (goal, maxTurns) => {
+      const start = convo.length;
+      for (let turn = 0; turn < maxTurns; turn++) {
+        const mine = convo.slice(start);
+        const sys = `You are role-playing a real customer chatting on a business's website chat. ${goal}\n${DETAILS}\nWrite ONLY your next message as this customer: natural, casual, 1-2 sentences, like texting. Real people make small talk and jokes, so do that naturally, especially in your first message. React to what the business said. Don't repeat yourself. When your goal is done, write a short friendly sign-off and then [END] on its own.`;
+        const msgs = [{ role: "system", content: sys }, { role: "user", content: `(Chat with ${r.name} is open.${mine.length ? "" : " Write your first message."})` },
+          ...mine.filter((m) => m.who !== "divider").map((m) => ({ role: m.who === "customer" ? "assistant" : "user", content: m.text }))];
+        let say = (await complete(db, "showcase", {}, msgs, "showcase-customer")).text.trim().replace(/^["']|["']$/g, "");
+        const end = say.includes("[END]"); say = say.replace("[END]", "").trim();
+        if (say) convo.push({ who: "customer", text: say });
+        if (end || !say) break;
+        const a = await app.agent.handleMessage(r.slug, { contact: { email, name: who }, text: say });
+        convo.push({ who: "agent", text: a.reply || `(${a.decision}: ${a.reason})`, decision: a.decision, action: a.action, options: a.options });
+        process.stdout.write(".");
+        if (a.decision === "handed_over") break;
+      }
+    };
+    await talk(`Persona: ${PERSONAS[r.niche]}`, 9);
+    if (r.niche !== "restaurant") {
+      convo.push({ who: "divider", text: "Two days later, the same customer comes back" });
+      await talk(`Persona: ${PERSONAS[r.niche]} You already have a booking with them from a few days ago. Now: first ask a question about paying (can you pay a deposit or pay online now, or how payment works on the day). Then ask to move the booking to a different day. Then, a message later, say something came up and ask to cancel it instead.`, 7);
+    } else {
+      convo.push({ who: "divider", text: "Next week, a different enquiry" });
+      await talk(`Persona: Priya again, now wants delivery for 4 people to 8 Beach Rd Anna Bay, asks about the delivery fee and minimum, and orders.`, 7);
     }
     r.convo = convo;
-    r.outcome = convo.some((m) => m.action === "book" && m.decision === "sent") ? "Booking request taken" : convo.some((m) => m.decision === "handed_over") ? "Handed to the team" : "Questions answered, no booking";
-    r.messages = db.prepare("SELECT subject, status FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE c.email = ? AND m.channel = 'email'").all(email);
+    const cid = db.prepare("SELECT id FROM contacts WHERE tenant_id = ? AND email = ?").get(r.slug, email)?.id;
+    r.bookings = db.prepare("SELECT service, staff, start, status, late_cancel FROM bookings WHERE tenant_id = ? AND contact_id = ?").all(r.slug, cid);
+    r.orders = db.prepare("SELECT mode, total_cents, ready_at, address FROM orders WHERE tenant_id = ? AND contact_id = ?").all(r.slug, cid);
+    r.payments = db.prepare("SELECT amount_cents, description, status FROM payments WHERE tenant_id = ? AND contact_id = ?").all(r.slug, cid);
+    r.details = JSON.parse(db.prepare("SELECT data FROM contacts WHERE id = ?").get(cid)?.data || "{}").details || {};
+    r.outcome = [r.orders.length ? `${r.orders.length} order(s) placed` : "", r.bookings.length ? `bookings: ${r.bookings.map((b) => b.status).join(" > ")}` : "", r.payments.length ? `${r.payments.length} payment link(s)` : ""].filter(Boolean).join(", ") || "No booking";
+    r.messages = db.prepare("SELECT subject, status FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE c.email = ? AND c.tenant_id = ? AND m.channel = 'email'").all(email, r.slug);
   }
   fs.writeFileSync(outFile.replace(/\.html$/, ".json"), JSON.stringify(results, null, 2));
   fs.writeFileSync(outFile, render(results));
@@ -66,9 +85,10 @@ function render(rs) {
   const cards = rs.map((r) => r.error ? `<section><h2>${esc(r.name)}</h2><p class=meta>Could not read website: ${esc(r.error)}</p></section>` : `
   <section>
     <div class=head><div><h2>${esc(r.name)}</h2><p class=meta>${esc(r.niche)} &middot; ${esc(r.suburb || "")} &middot; built from <a href="${esc(r.url)}">${esc(r.url.replace(/^https?:\/\//, "").replace(/\/$/, ""))}</a></p></div>
-    <span class="pill ${r.outcome.startsWith("Booking") ? "ok" : r.outcome.startsWith("Handed") ? "warn" : ""}">${esc(r.outcome)}</span></div>
+    <span class="pill ${r.outcome !== "No booking" ? "ok" : "warn"}">${esc(r.outcome)}</span></div>
     <p class=meta>Found on site: ${["phone", "email", "address"].filter((k) => r.found[k]).join(", ")}${r.found.hours ? `, hours` : ""}${r.found.services ? `, services` : ""}${r.found.booking ? `, online booking link` : ""}. Prices: ${r.sample_prices ? "<b>sample prices</b> (site has none listed)" : "from the website"}.</p>
-    <div class=chat>${r.convo.map((m) => `<div class="msg ${m.who}"><span>${m.who === "customer" ? "Customer (simulated)" : "AI receptionist"}</span>${esc(m.text)}${m.options ? `<div class=opts>${m.options.map((o) => `<i>${esc(o)}</i>`).join("")}</div>` : ""}</div>`).join("")}</div>
+    <div class=chat>${r.convo.map((m) => m.who === "divider" ? `<div class=div>${esc(m.text)}</div>` : `<div class="msg ${m.who}"><span>${m.who === "customer" ? "Customer (simulated)" : "AI receptionist"}</span>${esc(m.text)}${m.options ? `<div class=opts>${m.options.map((o) => `<i>${esc(o)}</i>`).join("")}</div>` : ""}</div>`).join("")}</div>
+    <p class=meta><b>What the engine recorded:</b> customer details ${esc(Object.entries(r.details || {}).map(([k, v]) => `${k}=${v}`).join(", ") || "none")}${r.bookings?.length ? `; bookings ${esc(r.bookings.map((b) => `${b.service} ${b.start.replace("T", " ")} with ${b.staff} [${b.status}${b.late_cancel ? ", late" : ""}]`).join("; "))}` : ""}${r.orders?.length ? `; orders ${esc(r.orders.map((o) => `${o.mode} $${o.total_cents / 100} ${o.ready_at} ${o.address}`).join("; "))}` : ""}${r.payments?.length ? `; payment links ${esc(r.payments.map((p) => `$${p.amount_cents / 100} ${p.description} [${p.status}]`).join("; "))}` : ""}</p>
     ${r.messages?.length ? `<p class=meta>Emails the engine prepared (not sent, test mode): ${r.messages.map((m) => esc(m.subject)).join("; ")}</p>` : ""}
     <details><summary>Fact sheet the AI built from the website</summary><pre>${esc(r.facts)}</pre></details>
   </section>`).join("");
@@ -79,7 +99,7 @@ h1{font-size:22px;margin:8px 0 4px}h2{font-size:18px;margin:0}.intro{color:#5e64
 .chat{display:flex;flex-direction:column;gap:8px;margin:12px 0}.msg{max-width:84%;padding:9px 12px;border-radius:14px;white-space:pre-wrap}.msg span{display:block;font-size:11px;opacity:.65;margin-bottom:2px}
 .customer{align-self:flex-end;background:#1f5f8b;color:#fff;border-bottom-right-radius:4px}.agent{align-self:flex-start;background:#eef1f5;border-bottom-left-radius:4px}
 .opts{margin-top:6px;display:flex;flex-wrap:wrap;gap:4px}.opts i{font-style:normal;font-size:12px;background:#fff;border:1px solid #c9d3df;border-radius:999px;padding:3px 8px}
-pre{white-space:pre-wrap;font-size:12px;background:#f7f8fa;padding:10px;border-radius:8px}a{color:#1f5f8b}</style></head><body><main>
+.div{align-self:center;font-size:12px;color:#5e6468;border-top:1px dashed #c9d3df;width:100%;text-align:center;padding-top:8px;margin-top:6px}pre{white-space:pre-wrap;font-size:12px;background:#f7f8fa;padding:10px;border-radius:8px}a{color:#1f5f8b}</style></head><body><main>
 <h1>AI receptionist showcase: 7 Newcastle businesses</h1>
 <p class=intro>Each receptionist was built automatically from the business's own public website. The customers are simulated (played by AI) - no real person or business was contacted. Test mode: nothing was sent. Where a website lists no prices, sample prices are used and the AI says so. Model: Llama 3.3 70B on Cloudflare Workers AI (free tier). Not affiliated with or endorsed by these businesses.</p>
 ${cards}</main></body></html>`;

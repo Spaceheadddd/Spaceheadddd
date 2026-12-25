@@ -20,7 +20,7 @@ async function simulate(db, agent, books, tenantId, personas = Object.keys(PERSO
       const say = (await complete(db, tenantId, books[tenantId].ai, msgs, "simulation")).text.trim();
       if (!say || say.includes("[END]")) break;
       convo.push({ who: "customer", text: say });
-      const r = await agent.handleMessage(tenantId, { contact: { email, name: `Sim ${p}` }, text: say });
+      const r = await agent.handleMessage(tenantId, { contact: { email, name: `Sim ${p}`, phone: "0400 000 111" }, text: say });
       convo.push({ who: "agent", text: r.reply || `(${r.decision}: ${r.reason})`, decision: r.decision, action: r.action });
       if (r.action === "book" && r.decision === "sent") outcome = "booked";
       if (r.decision === "handed_over") { outcome = outcome === "booked" ? outcome : "handed to human"; break; }

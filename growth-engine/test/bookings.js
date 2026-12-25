@@ -64,7 +64,7 @@ let pass = 0; const ok = (n) => { pass++; console.log("  PASS", n); };
   ok("no-show updates the customer (rulebook: booking.no_show -> lost)");
 
   // 8. AI receptionist books into the same calendar, and offers real alternatives when a time is taken
-  const chat = (text, email = "chat@x.test") => req("POST", "/c/demo-barber", { email, name: "Chat Cara", text });
+  const chat = (text, email = "chat@x.test") => req("POST", "/c/demo-barber", { email, name: "Chat Cara", phone: "0400 222 333", text });
   const c1 = (await chat("Hi, do you have anything Wednesday?")).body;
   assert.match(c1.reply, /Wed/);
   const c2 = (await chat("Wednesday 2pm works. Book me in please")).body;
