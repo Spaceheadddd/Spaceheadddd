@@ -1,6 +1,7 @@
 tenant: demo-physio
 name: Demo Physio Hamilton
 niche: clinic
+mode: test
 notify: { email: frontdesk@example.com }
 states: [new, captured, booked, completed, lost]
 templates:
@@ -21,6 +22,8 @@ templates:
     body: "Hi {{name}}, it's been about 6 months. Book your next visit: https://example.com/book"
     promotional: true
 events:
+  agent.handover:
+    - notify: "Clinic handover: {{topic}}"
   form.submitted:
     - set_state: captured
     - send: instant_reply
@@ -34,3 +37,8 @@ events:
     - schedule: { template: thank_you, after: 4h }
     - schedule: { template: recall, after: 180d, cancel_if_state: [booked] }
 compliance: { consent_required: true }
+agent:
+  enabled: true
+  role: clinic reception assistant
+  facts: "Initial assessment $95 (45 min). Free times: Thursday 9am, Friday 2pm. Parking at the rear."
+  actions: { none: auto, offer_times: auto, book: auto_with_limits }

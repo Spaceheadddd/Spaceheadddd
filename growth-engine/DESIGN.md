@@ -20,6 +20,15 @@
 | 10 | Packages we sell |
 | 11 | Compliance built in |
 | 12 | Build order and status |
+| 13 | AI sales agent |
+| 14 | Safety modes: test, shadow, live |
+| 15 | AI providers and using existing subscriptions |
+| 16 | Email operations |
+| 17 | Reddit and social |
+| 18 | Monitoring and autonomy levels |
+| 19 | Traffic: steady, bursts, local ad network |
+| 20 | Paid ads: connector and automatic campaigns |
+| 21 | Free-tier hosting plan (Cloudflare first) |
 
 ---
 
@@ -71,6 +80,10 @@ This is the full list of modules. Section 12 shows the build order.
 | M13 | **Chat and phone** | The AI receptionist (`ai-receptionist/`) as a capture channel. Phone is an add-on. |
 | M14 | **Reports** | Per tenant: enquiries, bookings, reviews, cost per booking, best sources |
 | M15 | **Connect** | API keys, inbound events, outbound webhooks and an SDK for our other apps |
+| M16 | **AI sales agent** | Talks to customers end to end and books them, within hard limits (Section 13) |
+| M17 | **Email operations** | Sending, warm-up, receiving, reply sorting, auto-replies (Section 16) |
+| M18 | **Monitoring** | Dashboard, daily summary, approvals, spot checks, kill switch (Section 18) |
+| M19 | **Subscription bridge** | Lets clients use their ChatGPT or Claude plan through connectors (Section 15) |
 
 ---
 
@@ -228,6 +241,18 @@ These are all the tools used to build and ship the engine end to end. **Status:*
 | Ollama | Local AI drafting at $0 | https://github.com/ollama/ollama | MIT | Planned |
 | Cloudflare Workers AI | Free-tier hosted AI | https://developers.cloudflare.com/workers-ai/ | Service (free tier) | Planned |
 
+### 8.6b Agent, email and connectors (added)
+| Tool | Purpose | Link | Licence | Status |
+|---|---|---|---|---|
+| Built-in provider adapter (`src/ai.js`) | One interface over the OpenAI-compatible APIs (Workers AI, Gemini, OpenAI, Groq, OpenRouter, Ollama) + Anthropic | this repo | Ours | Used |
+| Vercel AI SDK | Optional richer adapter with tool calling | https://github.com/vercel/ai | Apache-2.0 | Planned |
+| Cloudflare AI Gateway | Free AI logging, caching, fallbacks | https://developers.cloudflare.com/ai-gateway/ | Free tier | Planned |
+| MCP TypeScript SDK | Engine connector for Claude and ChatGPT (subscription bridge) | https://github.com/modelcontextprotocol/typescript-sdk | MIT | Planned |
+| Cloudflare Agents SDK | Agents and MCP on Workers | https://github.com/cloudflare/agents | MIT | Planned |
+| Wrangler | Deploys to Cloudflare | https://github.com/cloudflare/workers-sdk | MIT / Apache-2.0 | Planned |
+| ImapFlow | Reading inboxes | https://github.com/postalsys/imapflow | MIT | Planned |
+| mailparser / postal-mime | Parsing incoming email (Node / Workers) | https://github.com/nodemailer/mailparser / https://github.com/postalsys/postal-mime | MIT | Planned |
+
 ### 8.7 Tracking, admin and ops
 | Tool | Purpose | Link | Licence | Status |
 |---|---|---|---|---|
@@ -260,11 +285,17 @@ growth-engine/
     jobs.js            timers: scheduled sends, cancel rules
     channels.js        email (Nodemailer), log channel for testing
     webhooks.js        signed outgoing webhooks
+    mode.js            test / shadow / live safety switch
+    ai.js              multi-provider AI with fallback and logging
+    agent.js           AI sales agent with hard limits
+    simulate.js        simulated customers
   sdk/engine.js        tiny client for our other apps
   tenants/
     _us.yaml           tenant zero (our outreach)
     demo-physio.yaml   example clinic rulebook
-  test/e2e.js          end-to-end test
+    demo-barber.yaml   example barber rulebook with the AI agent on
+  test/e2e.js          end-to-end test (core)
+  test/agent.js        agent test with simulated customers
 lead-engine/           M5 (already built)
 ai-receptionist/       M13 (already built)
 ```
@@ -306,10 +337,192 @@ These are handled by the engine, not left to memory.
 | Phase | Build | Status |
 |---|---|---|
 | 0 | Lead finder (M5) | **Done** |
-| 1 | Core + capture + instant reply + follow-ups + connect (M1–M4, M15) | **Built, tested (see test/e2e.js)** |
-| 2 | Tenant zero: outreach sends and reply tracking through the engine | Next |
+| 1 | Core + capture + instant reply + follow-ups + connect (M1–M4, M15) | **Built, tested (test/e2e.js, 12 checks)** |
+| 1b | AI sales agent, safety modes, multi-provider AI, simulated customers, summary (M16, M18 partial) | **Built, tested with offline mock AI (test/agent.js, 8 checks)** |
+| 2 | Email operations in test mode: inbox reading, reply sorting, warm-up rules (M17) | Next |
+| 2b | Real AI check: run simulations on Workers AI free tier | Needs a free Cloudflare account and token |
+| 2c | Tenant zero outreach | **Only after the product is ready and you switch it on** |
 | 3 | Admin screen + Telegram approvals | Planned |
 | 4 | Pages, QR and referral links (M6) and bursts (M7) | Planned |
 | 5 | Local ad network (M8) and intent radar (M9) | Planned |
 | 6 | Paid connector and auto campaigns (M10, M11) | Planned |
 | 7 | Postgres, Graphile Worker, Docker deploy on Oracle Free | Planned |
+
+---
+
+## 13. AI sales agent
+
+This section covers the agent that talks to customers directly. It's built inside the engine now, and your other apps' agents connect to it later through the API.
+
+| Part | How it works |
+|---|---|
+| **Where messages come from** | Website chat (`POST /c/:tenant`), apps (`POST /v1/messages`), and later email replies and SMS |
+| **What the agent knows** | The client's rulebook: business facts, prices, free times, goal, tone, and the conversation history |
+| **What it can do** | Reply, offer times, book, send a link, hand over to a human |
+| **How a decision is made** | The AI suggests a reply, an action and a confidence score. The **engine** decides whether it goes out. |
+| **Hard limits (code, not prompt)** | Clinics: any health or symptom question goes to a human. All clients: complaints, refunds and legal questions go to a human. The AI must say it's an AI when asked. There's a maximum number of turns. |
+| **Per-client limits** | Each action has an autonomy level and a minimum confidence (Section 18) |
+| **Booking** | A confirmed booking fires `booking.created`, so the normal rulebook flow runs (confirmation, reminders, thank-you, recall) |
+| **Simulated customers** | Personas (ready, sceptic, clinical, ghost, angry) talk to the agent so it can be scored without contacting anyone: `node src/simulate.js demo-barber` |
+
+**Per business type:**
+
+| Client | AI end to end | Always a human |
+|---|---|---|
+| Barber or salon | Questions, booking, rebooking | Complaints, refunds |
+| Restaurant | Bookings, hours, menu | Large events, complaints |
+| Clinic | Admin questions, fees, booking | Any health question |
+| Trades | Quote requests, availability, callback booking | Final quotes |
+| Our own sales (B2B) | Demo link, answers, booking the call | Custom pricing, contracts |
+
+**Connecting your other apps' agents later:** they call `POST /v1/messages` to hand over a conversation, or they take over by subscribing to `contact.state_changed` and `agent.handover` webhooks.
+
+---
+
+## 14. Safety modes: test, shadow, live
+
+The engine is **locked in test mode** until you deliberately switch it on. No outreach goes out before the product is ready.
+
+| Mode | What happens |
+|---|---|
+| **Test** (default) | Nothing leaves the engine. Messages are stored as "test (not sent)". Simulated customers reply. |
+| **Shadow** | The agent drafts replies to real incoming messages, but only you see them |
+| **Live** | Real sending, with caps |
+
+**To go live, all three are needed:** `ENGINE_MODE=live`, `ENGINE_LIVE_CONFIRM="I understand real messages will be sent"`, and `mode: live` in that client's rulebook. If any one is missing, the engine stays in test mode. This is checked in code (`src/mode.js`) and covered by a test.
+
+---
+
+## 15. AI providers and using existing subscriptions
+
+**Goal:** clients shouldn't pay more than they already pay for AI.
+
+### 15.1 What I checked
+| Option | Can it power the engine? | Notes |
+|---|---|---|
+| **"Sign in with ChatGPT"** (OpenAI) | **Yes, for approved apps.** OpenAI now lets Plus and Pro users use their ChatGPT plan inside participating third-party apps, with usage counting against their plan. | We'd need to apply and be accepted as a participating app. Each app has a weekly usage cap, and use stops at the limit rather than billing more. Source: https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites |
+| **Claude connectors (MCP)** | **Yes, for work done inside Claude.** Claude Free, Pro, Max, Team and Enterprise users can add a custom connector (remote MCP server). Claude then uses the engine's tools with their own plan. | Good for the client's back office ("reply to today's leads", "show who's waiting"). It doesn't run 24/7 by itself for live customer chat. Source: https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp |
+| **ChatGPT connectors (MCP)** | **Partly.** Custom MCP connectors are available, but write actions depend on the plan (fuller on Business and Enterprise). | Check the current OpenAI help pages before relying on this |
+| **Gemini** | Not confirmed | Gemini API free tier covers the automated side at $0 |
+| Logging in to a consumer chat account with a script | **No** | Breaks the terms and gets the account banned |
+| **API keys** (OpenAI, Anthropic, Gemini, Groq, OpenRouter) | **Yes** | Pay-as-you-go, often cents a day at this volume |
+| **Free tiers** (Workers AI, Gemini API, Groq) | **Yes, $0** | Our default |
+| **Local** (Ollama) | **Yes, $0** | On the client's own machine |
+
+### 15.2 How the engine uses them
+| Job | Best source |
+|---|---|
+| **24/7 customer-facing agent** (automatic) | Free tiers by default (Workers AI, then Gemini), or the client's API key, or "Sign in with ChatGPT" once we're an approved app |
+| **Back office with the client** (they ask, the AI does it) | **Their existing subscription** through our MCP connector in Claude or ChatGPT, at no extra cost |
+
+So most clients pay **nothing extra**: the free tiers run the automatic agent, and their own subscription powers the back-office work through the connector.
+
+### 15.3 What's built
+- `src/ai.js`: one interface. The order is the client's provider, then Workers AI, then Gemini, then **pause and hold for you** (never sent unchecked).
+- Providers supported: Workers AI, Gemini, OpenAI, Anthropic, Groq, OpenRouter and Ollama.
+- Every AI call is logged with provider, speed and errors.
+- Rulebook: `ai: { provider, model, key_env, fallback }`
+
+### 15.4 To build (M19, subscription bridge)
+- **An MCP server for the engine** exposing tools like `list_waiting`, `get_conversation`, `send_reply` (it still obeys the safety modes) and `stats`. Open source: MCP TypeScript SDK (https://github.com/modelcontextprotocol/typescript-sdk, MIT). On Workers: Cloudflare Agents SDK (https://github.com/cloudflare/agents, MIT).
+- **Apply for "Sign in with ChatGPT"** once the product is live.
+
+---
+
+## 16. Email operations
+
+This section covers fully automated email, with the AI doing the routine work.
+
+| Step | What the engine does | Automated? |
+|---|---|---|
+| Sending | Small daily batches, spaced out, personalised | Yes |
+| Warm-up | Starts at ~20 a day per inbox and grows over weeks | Yes |
+| Deliverability | SPF, DKIM and DMARC, bounce tracking, bad addresses removed | Yes, after setup |
+| Receiving | Cloudflare Email Routing to a Worker (free), or IMAP | Yes |
+| Sorting replies | AI labels: interested, question, not now, unsubscribe, out of office, bounce | AI, monitored |
+| Acting | Unsubscribe honoured instantly, out-of-office replies rescheduled, "not now" leads reminded in 3 months, follow-ups stopped on any reply | Yes |
+| Answering | The sales agent (Section 13) replies within its limits | AI + limits |
+
+**Tools:** Nodemailer, ImapFlow (https://github.com/postalsys/imapflow, MIT), mailparser (https://github.com/nodemailer/mailparser, MIT), postal-mime for Workers (https://github.com/postalsys/postal-mime, MIT), and a Brevo or Resend free tier. **You need** a separate outreach domain (about $15–20 a year) before anything goes live.
+
+---
+
+## 17. Reddit and social
+
+This section covers what the engine automates on social platforms, and what stays manual.
+
+| Step | Automated? |
+|---|---|
+| Watching Reddit, forums and RSS feeds for "can anyone recommend" posts | Yes (official API and RSS) |
+| Scoring relevance and drafting a helpful reply that follows each subreddit's rules | AI |
+| Sending you the draft with Approve / Edit / Skip (Telegram) | Yes |
+| **Posting replies on Reddit, Facebook groups and similar** | **You, one tap.** These platforms ban automated promotional posting. |
+| Posting to your **own** pages on a schedule (Facebook page, LinkedIn page, YouTube) | Yes, through official APIs |
+| Tracking which posts brought leads | Yes |
+
+**Tools:** rss-parser, Reddit's official API (within its terms), grammY (Telegram).
+
+---
+
+## 18. Monitoring and autonomy levels
+
+This section covers how you stay in control while the AI does the work.
+
+| Level | Meaning | Example |
+|---|---|---|
+| `auto` | AI acts, logged | Answering questions, offering times |
+| `auto_with_limits` | AI acts only above the confidence threshold, otherwise asks you | Booking |
+| `approve` | AI drafts, you approve | Pricing exceptions, Reddit replies, new ad campaigns |
+| `never` | Blocked | Anything the client rules out |
+
+**Monitoring (built: `GET /v1/agent/summary`):** mode, decisions (sent, held, handed over, blocked), actions, **waiting for you**, handovers, AI usage by provider, and a random **spot check** of sent replies.
+
+**To build:** the Telegram daily summary and approval buttons, a kill switch command, and an automatic pause when bounces, complaints or errors rise.
+
+---
+
+## 19. Traffic: steady, bursts, local ad network
+
+This section summarises the traffic modules (M6–M9) agreed in discussion.
+
+| Type | Methods | Speed |
+|---|---|---|
+| **Steady** | Local service and suburb pages (quality over count), Google Business Profile reviews (asking everyone the same way), QR pages, referral links, "Powered by" links, recalls | Weeks to months, compounding |
+| **Bursts** | Customer-list campaigns, referral contests, partner swaps, local Facebook groups, giveaways (NSW trade promotion rules), creators (labelled), local media, events, launch sites | Days |
+| **Local ad network** | Clients show each other's offers to opted-in customers, matched by suburb and type, balanced and tracked. It grows with every client. | Same day, once there are enough clients |
+
+The **campaign module** builds the page, tracked links, QR codes and referral links, and drafts the posts and pitches for a person to send. It also reports per channel.
+
+---
+
+## 20. Paid ads: connector and automatic campaigns
+
+This section covers paid ads, which are optional and paid from the client's budget. Connecting costs nothing.
+
+| Part | What it does |
+|---|---|
+| **Rent once, own forever** | Ad leads land in the client's own database with consent, then get recirculated for free |
+| **Connector (M10)** | Meta, Google and TikTok lead forms in, bookings reported back (Conversions API, offline conversions), opted-in audiences synced (hashed) |
+| **Automatic campaigns (M11)** | Drafts ad text and images, sets targeting, previews to you, launches **paused until approved**, optimises for bookings, and stops at a hard budget cap or a cost-per-booking limit |
+| **Rules** | No health details sent to ad platforms, AHPRA-safe clinic ads, and the client owns the ad account |
+
+---
+
+## 21. Free-tier hosting plan (Cloudflare first)
+
+This section is the $0 setup until clients pay.
+
+| Need | Free option |
+|---|---|
+| API and agent | Cloudflare Workers (free tier) running the same Hono app |
+| Database | Cloudflare D1 (SQLite, free tier). Same schema as `src/db.js`. |
+| Timers | Workers Cron Triggers + D1 jobs table (Durable Object alarms later) |
+| AI | Workers AI free allowance, then Gemini API free tier |
+| AI logging and fallbacks | Cloudflare AI Gateway (free) |
+| Email in | Cloudflare Email Routing to a Worker |
+| Email out | Brevo (300 a day) or Resend free tier |
+| Pages | Cloudflare Pages |
+| Approvals and alerts | Telegram bot |
+| Backup option | Oracle Cloud Always Free VM running the Node version |
+
+The code runs on Node today, so it's testable here. Hono runs on both Node and Workers, so the move to Workers needs only a D1 adapter for `src/db.js` and a cron entry point.

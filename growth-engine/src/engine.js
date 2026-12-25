@@ -3,6 +3,7 @@ const { newId } = require("./db");
 const { parseDuration, render } = require("./rules");
 const { sendEmail } = require("./channels");
 const { emit } = require("./webhooks");
+const { tenantMode } = require("./mode");
 
 const SCALE = Number(process.env.TIME_SCALE || 1); // tests use a tiny scale so "24h" passes in milliseconds
 
@@ -43,7 +44,8 @@ function createEngine(db, books) {
     const vars = { ...JSON.parse(contact.data || "{}"), ...extra, name: contact.name || "there", business: book.name, email: contact.email };
     const subject = render(t.subject, vars);
     const text = render(t.body, vars) + `\n\n--\n${book.name}\n` + (process.env.PUBLIC_URL ? `Unsubscribe: ${process.env.PUBLIC_URL}/u/${book.tenant}/${contact.id}` : `To stop these emails reply "unsubscribe".`);
-    const r = await sendEmail({ to: contact.email, subject, text });
+    const mode = tenantMode(book);
+    const r = mode === "live" ? await sendEmail({ to: contact.email, subject, text }) : { channel: "email", status: `${mode} (not sent)` };
     q.logMsg.run(book.tenant, contact.id, r.channel, contact.email, subject, text, r.status);
     await emit(db, book.tenant, "message.sent", { contact_id: contact.id, template: templateName, channel: r.channel });
     return r.status;
@@ -70,7 +72,7 @@ function createEngine(db, books) {
         results.push({ send: a.send, result: await deliver(book, current, a.send, data) });
       } else if (a.notify && book.notify?.email) {
         const subject = render(a.notify, { ...data, name: current.name || current.email });
-        const r = await sendEmail({ to: book.notify.email, subject, text: `${subject}\n\nContact: ${current.name || ""} ${current.email || ""} ${current.phone || ""}\nEvent: ${type}` });
+        const r = tenantMode(book) === "live" ? await sendEmail({ to: book.notify.email, subject, text: `${subject}\n\nContact: ${current.name || ""} ${current.email || ""} ${current.phone || ""}\nEvent: ${type}` }) : { channel: "email", status: `${tenantMode(book)} (not sent)` };
         q.logMsg.run(tenantId, current.id, r.channel, book.notify.email, subject, "(business alert)", r.status);
         results.push({ notify: r.status });
       } else if (a.schedule) {
@@ -95,7 +97,7 @@ function createEngine(db, books) {
       if (!book || !c) { q.markJob.run("failed", j.id); continue; }
       if (JSON.parse(j.cancel_if_state).includes(c.state)) { q.markJob.run("cancelled", j.id); continue; }
       const r = await deliver(book, c, j.template);
-      q.markJob.run(r.startsWith("skipped") ? "skipped" : "done", j.id);
+      q.markJob.run(String(r).startsWith("skipped") ? "skipped" : "done", j.id);
       done++;
     }
     return done;
@@ -106,7 +108,7 @@ function createEngine(db, books) {
     return setInterval(async () => { if (busy) return; busy = true; try { await runDueJobs(); } finally { busy = false; } }, ms);
   }
 
-  return { handleEvent, runDueJobs, startTimers, upsertContact };
+  return { handleEvent, runDueJobs, startTimers, upsertContact, deliver };
 }
 
 const publicContact = (c) => c && ({ id: c.id, email: c.email, phone: c.phone, name: c.name, state: c.state, source: c.source, consent: !!c.consent, unsubscribed: !!c.unsubscribed, data: JSON.parse(c.data || "{}"), created_at: c.created_at, updated_at: c.updated_at });

@@ -1,0 +1,26 @@
+tenant: demo-barber
+name: Demo Barber Co
+niche: barber
+mode: test
+notify: { email: owner@example.com }
+ai: { fallback: [workers-ai, gemini] }      # add provider + key_env to use the client's own key
+agent:
+  enabled: true
+  role: friendly front-desk assistant
+  goal: answer questions and book the customer in
+  facts: |
+    Hours: Tue-Sat 9am-5pm. Skin fade $40, beard trim $20, kids cut $25. Walk-ins welcome but bookings preferred.
+    Free times this week: Friday 4pm, Saturday 10am, Saturday 11:30am. Address: 1 Example St, Hamilton.
+  actions: { none: auto, offer_times: auto, book: auto_with_limits, send_link: auto }
+  min_confidence: 0.8
+  handover_topics: [complaint, refund, group bookings over 5]
+states: [new, captured, chatting, booked, completed, lost]
+templates:
+  booking_confirmed: { subject: "You're booked, {{name}}", body: "See you {{time}} at Demo Barber Co." }
+  handover_alert: { subject: "Customer needs a person", body: "{{name}} needs help: {{message}}" }
+events:
+  booking.created:
+    - set_state: booked
+    - send: booking_confirmed
+  agent.handover:
+    - notify: "Handover: {{topic}} from {{name}}"

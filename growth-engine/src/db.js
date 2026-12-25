@@ -18,8 +18,11 @@ function open(file = process.env.DB_FILE || "engine.db") {
       id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT NOT NULL, contact_id TEXT, template TEXT,
       run_at INTEGER, cancel_if_state TEXT DEFAULT '[]', status TEXT DEFAULT 'pending', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT NOT NULL, contact_id TEXT, channel TEXT, to_addr TEXT, subject TEXT, body TEXT, status TEXT, at TEXT DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE IF NOT EXISTS ai_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, provider TEXT, purpose TEXT, ms INTEGER, ok INTEGER, error TEXT, at TEXT DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE IF NOT EXISTS agent_log (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT, contact_id TEXT, inbound TEXT, reply TEXT, action TEXT, confidence REAL, decision TEXT, reason TEXT, provider TEXT, at TEXT DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE IF NOT EXISTS webhooks (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT NOT NULL, url TEXT, secret TEXT, events TEXT DEFAULT '["*"]');
   `);
+  try { db.exec("ALTER TABLE messages ADD COLUMN direction TEXT DEFAULT 'out'"); } catch {}
   return db;
 }
 

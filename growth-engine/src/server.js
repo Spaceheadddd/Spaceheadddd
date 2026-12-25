@@ -7,15 +7,19 @@ const { z } = require("zod");
 const { open, hash } = require("./db");
 const { loadAll } = require("./rules");
 const { createEngine, publicContact } = require("./engine");
+const { createAgent } = require("./agent");
+const { simulate } = require("./simulate");
+const { globalMode } = require("./mode");
 
 function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenants"), adminToken = process.env.ADMIN_TOKEN } = {}) {
   const books = loadAll(tenantsDir);
   for (const b of Object.values(books)) db.prepare("INSERT OR IGNORE INTO tenants (id, name) VALUES (?, ?)").run(b.tenant, b.name);
   const engine = createEngine(db, books);
+  const agent = createAgent(db, engine, books);
   const app = new Hono();
 
   app.onError((err, c) => err.name === "ZodError" ? c.json({ error: "invalid input", issues: err.issues }, 400) : c.json({ error: err.message }, err.status || 500));
-  app.get("/health", (c) => c.json({ ok: true, tenants: Object.keys(books) }));
+  app.get("/health", (c) => c.json({ ok: true, mode: globalMode(), tenants: Object.keys(books) }));
 
   // Admin: create an API key for a connected app (protected by ADMIN_TOKEN).
   app.post("/admin/tenants/:tenant/keys", async (c) => {
@@ -36,6 +40,14 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
     const f = Form.parse(raw);
     const r = await engine.handleEvent(tenant, { type: "form.submitted", source: f.source || "form", contact: { email: f.email, name: f.name, phone: f.phone, consent: !!f.consent }, data: { message: f.message || "" } });
     return c.json({ ok: true, state: r.contact.state });
+  });
+
+  // Public chat endpoint for the website widget (tenant in URL). The agent replies within its limits.
+  const Chat = z.object({ email: z.string().email(), name: z.string().max(120).optional(), text: z.string().min(1).max(2000) });
+  app.post("/c/:tenant", async (c) => {
+    const m = Chat.parse(await c.req.json());
+    const r = await agent.handleMessage(c.req.param("tenant"), { contact: { email: m.email, name: m.name }, text: m.text });
+    return c.json({ reply: r.reply || "Thanks, a team member will get back to you shortly.", decision: r.decision });
   });
 
   // Unsubscribe link target.
@@ -91,7 +103,15 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
     });
   });
 
-  return { app, engine, db, books };
+  const Msg = z.object({ contact: z.object({ email: z.string().email(), name: z.string().optional() }), text: z.string().min(1).max(4000), channel: z.string().default("chat") });
+  app.post("/v1/messages", async (c) => c.json(await agent.handleMessage(c.get("tenant"), Msg.parse(await c.req.json()))));
+  app.get("/v1/agent/summary", (c) => c.json(agent.summary(c.get("tenant"))));
+  app.post("/v1/agent/simulate", async (c) => {
+    const { personas } = await c.req.json().catch(() => ({}));
+    return c.json(await simulate(db, agent, books, c.get("tenant"), personas));
+  });
+
+  return { app, engine, agent, db, books };
 }
 
 if (require.main === module) {

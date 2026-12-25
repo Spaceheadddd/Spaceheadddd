@@ -19,6 +19,18 @@ const Rulebook = z.object({
   states: z.array(z.string()).min(1),
   templates: z.record(z.object({ subject: z.string(), body: z.string(), promotional: z.boolean().default(false) })),
   events: z.record(z.array(Action)),
+  mode: z.enum(["test", "shadow", "live"]).default("test"),
+  ai: z.object({ provider: z.string().optional(), model: z.string().optional(), key_env: z.string().optional(), fallback: z.array(z.string()).optional() }).default({}),
+  agent: z.object({
+    enabled: z.boolean().default(false),
+    role: z.string().default("friendly front-desk assistant"),
+    facts: z.string().default(""),
+    goal: z.string().default("answer questions and book the customer in"),
+    actions: z.record(z.enum(["auto", "auto_with_limits", "approve", "never"])).default({}),
+    min_confidence: z.number().min(0).max(1).default(0.75),
+    handover_topics: z.array(z.string()).default(["complaint", "refund", "legal"]),
+    max_turns: z.number().default(12),
+  }).default({}),
   compliance: z.object({ consent_required: z.boolean().default(true) }).default({}),
 }).superRefine((r, ctx) => {
   for (const [ev, acts] of Object.entries(r.events))
