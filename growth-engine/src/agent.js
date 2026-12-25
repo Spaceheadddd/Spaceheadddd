@@ -305,10 +305,11 @@ function createAgent(db, engine, books, bookings, payments) {
         db.prepare("UPDATE contacts SET data = ? WHERE id = ?").run(JSON.stringify(data), contact.id); contact.data = JSON.stringify(data);
         const ask = missing.slice(0, 2).map((f) => FIELD_Q[f] || f).join(" and ");
         const lead = reply && !CLAIMS_BOOKED.test(reply) && !/passed|request|locked in|all set|booked in|sorted|confirmed/i.test(reply) ? reply.replace(/\?$/, ".") + " " : "Lovely, ";
+        if (reply && /\b(name|mobile|number|phone|email|fund|cover)\b/i.test(reply) && !CLAIMS_BOOKED.test(reply)) return finish("sent", reply, "collect_details", out.confidence, `waiting for: ${missing.join(", ")}`, provider);
         return finish("sent", `${lead}To lock in ${data.pending_booking.time || "that"}${data.pending_booking.service ? ` for ${data.pending_booking.service}` : ""}, can I grab ${ask}?`, "collect_details", out.confidence, `waiting for: ${missing.join(", ")}`, provider);
       }
-      if (!inbound.some((m) => /\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b|\d{1,2}(:\d{2})?\s?(am|pm)|tomorrow|today|tonight/i.test(m)))
-        return finish("held_for_approval", reply, action, out.confidence, "booking without a day/time from the customer", provider);
+      if (!inbound.some((m) => /\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b|\d{1,2}(:\d{2})?\s?(am|pm)|tomorrow|today|tonight/i.test(require("./bookings").unshort(m))))
+        return finish("sent", "What day and time would suit you best?", "offer_times", out.confidence, "booking without a day/time from the customer", provider);
       if (calendar) {
         const when = whenFrom();
         if (!when) return finish("sent", "What day and time would suit you best?", "offer_times", out.confidence, "could not work out the time", provider);
