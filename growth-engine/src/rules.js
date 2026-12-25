@@ -101,6 +101,7 @@ function loadAll(dir) {
     if (b.billing === undefined && b.catalog?.sample && /clinic|physio|podiat|chiro|health/.test(b.niche || "")) b.billing = { ...cat.SAMPLE_BILLING.clinic, note: "sample - confirm with the business" };
     if (b.booking && b.catalog && !Object.keys(b.booking.services).length) b.booking.services = cat.servicesFromCatalog(b.catalog);
     if (b.booking && !Object.keys(b.booking.services).length) throw new Error(`Rulebook ${f}: booking needs services (or a catalog with minutes)`);
+    if (f.startsWith("demos")) b.private_demo = true; // built from a real business's website: never listed publicly
     books[b.tenant] = b;
   }
   return books;

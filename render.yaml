@@ -1,0 +1,29 @@
+# One-click test deployment on Render's free tier (sleeps when idle). Test mode: nothing is really sent.
+services:
+  - type: web
+    name: growth-engine-test
+    runtime: node
+    rootDir: growth-engine
+    plan: free
+    buildCommand: npm ci
+    startCommand: node src/server.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_NO_WARNINGS
+        value: "1"
+      - key: ENGINE_MODE
+        value: test
+      - key: DB_FILE
+        value: /tmp/engine.db
+      - key: GEMINI_API_KEY      # paste your Gemini key in the Render dashboard
+        sync: false
+      - key: CF_ACCOUNT_ID
+        sync: false
+      - key: CF_API_TOKEN        # optional: Cloudflare Workers AI token
+        sync: false
+      - key: DEMO_STAFF_PASSWORD # staff screen login: manager@demo.test / this password
+        sync: false
+      - key: ADMIN_TOKEN
+        generateValue: true

@@ -7,7 +7,7 @@ const { tenantMode } = require("./mode");
 
 function createPayments(db, books, engine) {
   const ins = db.prepare("INSERT INTO payments (id, tenant_id, contact_id, booking_id, amount_cents, description, status, provider, url, external_id) VALUES (?,?,?,?,?,?,?,?,?,?)");
-  const base = () => process.env.PUBLIC_URL || "http://localhost:" + (process.env.PORT || 8787);
+  const base = () => process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || "http://localhost:" + (process.env.PORT || 8787);
 
   async function link(tenantId, { contact_id, booking_id = null, amount, description }) {
     const book = books[tenantId];

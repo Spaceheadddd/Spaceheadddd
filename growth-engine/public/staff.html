@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Staff screen</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f4f6f9;color:#1d2733}
+header{background:#1f5f8b;color:#fff;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;gap:8px}header b{font-size:16px}
+nav{display:flex;overflow-x:auto;background:#fff;border-bottom:1px solid #e3e7ee}nav button{border:0;background:none;padding:11px 13px;font:inherit;color:#5e6468;white-space:nowrap}nav button.on{color:#1f5f8b;border-bottom:3px solid #1f5f8b;font-weight:600}
+main{max-width:760px;margin:0 auto;padding:12px}.card{background:#fff;border:1px solid #e3e7ee;border-radius:12px;padding:12px;margin:8px 0}
+.row{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}.muted{color:#5e6468;font-size:13px}.pill{font-size:12px;padding:2px 8px;border-radius:999px;background:#eef1f5;white-space:nowrap}
+.booked,.ready,.done,.paid,.completed{background:#d7f0df;color:#1e6b3a}.pending,.queued,.retry,.preparing,.received{background:#fff1cc;color:#8a6100}.cancelled,.no_show,.failed{background:#ffd9d9;color:#8a1f1f}
+button.b{border:1px solid #c9d3df;background:#fff;border-radius:8px;padding:6px 10px;font:inherit;font-size:13px;margin:4px 4px 0 0}button.p{background:#1f5f8b;color:#fff;border-color:#1f5f8b}
+input,select,textarea{font:inherit;padding:8px;border:1px solid #c9d3df;border-radius:8px;width:100%;margin:4px 0}pre{white-space:pre-wrap;font:13px/1.4 system-ui;margin:6px 0 0}a{color:#1f5f8b;word-break:break-all}
+.login{max-width:380px;margin:30px auto}.err{color:#8a1f1f;font-size:13px}
+</style></head><body>
+<div id="app"></div>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const link = (s) => esc(s).replace(/(https?:\/\/[^\s<]+|\/(?:v|m|pay\/mock)\/[\w-]+)/g, (u) => `<a href="${u}" target="_blank">${u}</a>`);
+let S = JSON.parse(localStorage.getItem("ge_staff") || "null"), tab = "today", tenants = [];
+const api = async (method, url, body) => {
+  const r = await fetch(url, { method, headers: { "content-type": "application/json", authorization: `Bearer ${S.token}` }, body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401) { localStorage.removeItem("ge_staff"); S = null; render(); throw new Error("signed out"); }
+  const j = await r.json().catch(() => ({})); if (!r.ok) { alert(j.error || `Error ${r.status}`); throw new Error(j.error); } return j;
+};
+const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Australia/Sydney" });
+
+async function render() {
+  if (!S) return loginView();
+  $("#app").innerHTML = `<header><div><b>${esc(S.name)}</b><div style="font-size:12px;opacity:.85">${esc(S.staff.name)} (${S.staff.role}) &middot; test mode</div></div><div><a href="/" style="color:#fff;font-size:13px">All demos</a> &nbsp; <button class=b onclick="logout()">Sign out</button></div></header>
+  <nav>${[["today", "Today"], ["todo", "To-do"], ["orders", "Orders"], ["outbox", "Outbox"], ["payments", "Payments"], ["chats", "AI chats"], ["tasks", "All tasks"], ["audit", "Audit"]].map(([k, l]) => `<button class="${tab === k ? "on" : ""}" onclick="go('${k}')">${l}</button>`).join("")}</nav><main id=v><p class=muted>Loading...</p></main>`;
+  try { await views[tab](); } catch (e) { if (e.message !== "signed out") $("#v").innerHTML = `<p class=err>${esc(e.message)}</p>`; }
+}
+window.go = (t) => { tab = t; render(); };
+window.logout = async () => { try { await fetch("/staff/logout", { method: "POST", headers: { authorization: `Bearer ${S.token}` } }); } catch {} localStorage.removeItem("ge_staff"); S = null; render(); };
+
+async function loginView() {
+  tenants = await (await fetch("/demo-index")).json();
+  const pre = location.hash.slice(1);
+  $("#app").innerHTML = `<div class="login card"><h3 style="margin-top:0">Staff sign in</h3>
+  <select id=t>${tenants.map((t) => `<option value="${t.id}" ${t.id === pre ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select>
+  <input id=e placeholder="Email" value="manager@demo.test" autocomplete=username><input id=pw type=password placeholder="Password" autocomplete=current-password>
+  <button class="b p" style="width:100%;padding:10px" onclick="login()">Sign in</button><p id=le class=err></p></div>`;
+}
+window.login = async () => {
+  const tenant = $("#t").value, r = await fetch("/staff/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tenant, email: $("#e").value, password: $("#pw").value }) });
+  const j = await r.json(); if (!r.ok) return ($("#le").textContent = j.error);
+  S = { ...j, tenant, name: tenants.find((t) => t.id === tenant)?.name || tenant }; localStorage.setItem("ge_staff", JSON.stringify(S)); tab = "today"; render();
+};
+
+const views = {
+  async today() {
+    const d = sessionStorage.getItem("day") || today();
+    const [day, menu] = await Promise.all([api("GET", `/v1/day?date=${d}`), api("GET", "/v1/menu").catch(() => null)]);
+    const svcs = (menu?.categories || menu || []).flatMap?.((c) => c.items || []).filter((i) => i.minutes > 0) || [];
+    $("#v").innerHTML = `<div class="card row"><input type=date value="${d}" onchange="sessionStorage.setItem('day',this.value);render()" style="width:auto"><button class=b onclick="sessionStorage.removeItem('day');render()">Today</button></div>
+    ${day.bookings.length ? day.bookings.map((b) => `<div class=card><div class=row><div><b>${esc(b.start.slice(11))}</b> ${esc(b.service_name || b.service)}<div class=muted>${esc(b.customer || b.name || "")} ${b.staff ? "&middot; with " + esc(b.staff) : ""} &middot; ${esc(b.source || "")}</div></div><span class="pill ${b.status}">${b.status}</span></div>
+      ${["booked", "pending", "arrived"].includes(b.status) ? `<button class=b onclick="bk('${b.id}','arrived')">Arrived</button><button class=b onclick="bk('${b.id}','completed')">Completed</button><button class=b onclick="bk('${b.id}','no_show')">No-show</button><button class=b onclick="cx('${b.id}')">Cancel</button>${b.status === "pending" ? `<button class=b onclick="resend('${b.id}')">Resend confirm email</button>` : ""}` : ""}</div>`).join("") : `<p class=muted>No bookings on this day.</p>`}
+    ${day.waiting?.length ? `<h4>Walk-in queue</h4>${day.waiting.map((w) => `<div class=card>${esc(w.customer || w.name || "Walk-in")} &middot; ${esc(w.service_name || w.service)}</div>`).join("")}` : ""}
+    <div class=card><b>Add a booking or walk-in</b><input id=nn placeholder="Customer name"><input id=ne placeholder="Email (optional)"><input id=np placeholder="Phone (optional)">
+    <select id=ns>${svcs.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}</select><input id=nt type=datetime-local value="${d}T10:00">
+    <button class="b p" onclick="addBk()">Add booking (phone)</button><button class=b onclick="walk()">Walk-in now</button></div>`;
+  },
+  async todo() {
+    const items = await api("GET", "/v1/inbox");
+    $("#v").innerHTML = items.length ? items.map((t) => `<div class=card><b>${esc(t.title || t.type)}</b><div class=muted>${esc(t.type)} &middot; ${new Date(t.run_at).toLocaleString("en-AU")}</div>
+      ${t.payload.text ? `<pre>${esc(t.payload.text)}</pre>` : ""}${t.payload.error ? `<pre class=err>${esc(t.payload.error)}</pre>` : ""}
+      ${(t.payload.options || ["done"]).map((o) => `<button class="b ${o === "completed" || o === "done" ? "p" : ""}" onclick="done('${t.id}','${o}')">${o.replace("_", "-")}</button>`).join("")}<button class=b onclick="dismiss('${t.id}')">Dismiss</button></div>`).join("") : `<p class=muted>Nothing to do. Tasks for people show up here: attendance checks, bounced emails, AI drafts to review, failures.</p>`;
+  },
+  async orders() {
+    const os = await api("GET", "/v1/orders");
+    $("#v").innerHTML = os.length ? os.map((o) => `<div class=card><div class=row><div><b>${esc(o.mode.replace("_", "-"))}</b> &middot; $${(o.total_cents / 100).toFixed(2)} &middot; ${esc(o.ready_at)}<div class=muted>${esc(o.name || "")} ${esc(o.phone || "")} ${esc(o.address || "")}</div></div><span class="pill ${o.status}">${o.status}</span></div>
+      <pre>${o.items.map((i) => `${i.qty} x ${i.name}${i.options?.length ? ` (+ ${i.options.join(", ")})` : ""}${i.note ? ` - ${i.note}` : ""}`).join("\n")}</pre>
+      ${["preparing", "ready", o.mode === "delivery" ? "delivered" : "collected", "cancelled"].map((s) => `<button class=b onclick="ord('${o.id}','${s}')">${s}</button>`).join("")}</div>`).join("") : `<p class=muted>No orders yet. Order through the chat (restaurant demo).</p>`;
+  },
+  async outbox() {
+    const ms = await api("GET", "/v1/outbox");
+    $("#v").innerHTML = `<p class=muted>Everything the engine prepared. Test mode: nothing was actually sent. Links work, so you can click confirm/manage/pay as the customer would.</p>` + ms.map((m) => `<div class=card><div class=row><div><b>${esc(m.subject || (m.direction === "in" ? "Customer said" : "Reply"))}</b><div class=muted>${esc(m.channel)} &middot; ${m.direction === "in" ? "from" : "to"} ${esc(m.to_addr || m.name || "")} &middot; ${esc(m.at)}</div></div><span class=pill>${esc(m.status)}</span></div><pre>${link(m.body)}</pre></div>`).join("");
+  },
+  async payments() {
+    const ps = await api("GET", "/v1/payments");
+    $("#v").innerHTML = ps.length ? ps.map((p) => `<div class=card><div class=row><div><b>$${(p.amount_cents / 100).toFixed(2)}</b> ${esc(p.description)}<div class=muted>${esc(p.name || "")} &middot; ${esc(p.provider)}</div></div><span class="pill ${p.status}">${p.status}</span></div>${p.status !== "paid" ? `<a href="${esc(p.url)}" target=_blank>Open payment page (test)</a>` : ""}</div>`).join("") : `<p class=muted>No payments yet. Ask the AI for a voucher or deposit, or place an order.</p>`;
+  },
+  async chats() {
+    const s = await api("GET", "/v1/agent/summary");
+    const list = (title, rows) => `<h4>${title}</h4>` + (rows.length ? rows.map((r) => `<div class=card><div class=muted>${esc(r.reason || r.action || "")}</div><b>Customer:</b> ${esc(r.inbound)}${r.reply ? `<br><b>AI:</b> ${esc(r.reply)}` : ""}</div>`).join("") : `<p class=muted>None.</p>`);
+    $("#v").innerHTML = `<div class=card>Decisions: ${s.decisions.map((d) => `${d.decision} ${d.n}`).join(", ") || "none yet"}<br>AI: ${s.ai.map((a) => `${a.provider} ${a.ok}/${a.calls} ok, ${a.avg_ms}ms`).join("; ") || "no calls"}</div>` + list("Waiting for a person", s.waiting_for_you) + list("Handed over", s.handovers) + list("Flagged (possible manipulation)", s.flagged) + list("Random spot check", s.spot_check);
+  },
+  async tasks() {
+    const ts = await api("GET", "/v1/tasks?limit=150");
+    $("#v").innerHTML = ts.map((t) => `<div class=card><div class=row><div><b>${esc(t.title || t.type)}</b><div class=muted>${esc(t.assignee)} &middot; tries ${t.attempts}/${t.max_attempts}${t.repeat_every ? ` &middot; every ${t.repeat_every}` : ""} &middot; ${new Date(t.run_at).toLocaleString("en-AU")}</div>${t.last_error ? `<div class=err>${esc(t.last_error)}</div>` : ""}</div><span class="pill ${t.status}">${t.status}</span></div></div>`).join("") +
+      `<div class=card><b>Add an AI task</b> (e.g. "Write a 3-line Instagram caption for our winter special")<textarea id=ai rows=3></textarea><button class="b p" onclick="aiTask()">Queue it</button><div class=muted>The result lands in To-do for review.</div></div>`;
+  },
+  async audit() {
+    const a = await api("GET", "/v1/audit");
+    $("#v").innerHTML = a.map((x) => `<div class=card><b>${esc(x.action)}</b><div class=muted>${esc(x.actor)} &middot; ${esc(x.at)} &middot; ${esc(x.detail)}</div></div>`).join("") || `<p class=muted>No changes yet.</p>`;
+  },
+};
+window.bk = async (id, status) => { await api("PATCH", `/v1/bookings/${id}`, { status }); render(); };
+window.cx = async (id) => { if (confirm("Cancel this booking? The customer gets an email.")) { await api("POST", `/v1/bookings/${id}/cancel`, { by: "staff" }); render(); } };
+window.resend = async (id) => { const r = await api("POST", `/v1/bookings/${id}/resend-verification`, {}); alert(r.sent ? "Sent (see Outbox)" : r.reason); };
+window.addBk = async () => { await api("POST", "/v1/bookings", { contact: { name: $("#nn").value, email: $("#ne").value || undefined, phone: $("#np").value || undefined }, service: $("#ns").value, start: $("#nt").value, source: "phone" }); render(); };
+window.walk = async () => { await api("POST", "/v1/walkins", { contact: { name: $("#nn").value || "Walk-in", phone: $("#np").value || undefined }, service: $("#ns").value }); render(); };
+window.done = async (id, choice) => { await api("POST", `/v1/tasks/${id}/complete`, { choice }); render(); };
+window.dismiss = async (id) => { await api("POST", `/v1/tasks/${id}/cancel`, {}); render(); };
+window.ord = async (id, status) => { await api("PATCH", `/v1/orders/${id}`, { status }); render(); };
+window.aiTask = async () => { const v = $("#ai").value.trim(); if (!v) return; await api("POST", "/v1/tasks", { type: "ai.run", title: v.slice(0, 80), payload: { instructions: `You work for ${S.name}. Plain Australian English, no emojis. Do the task.`, input: v } }); alert("Queued. It runs within a few seconds; check To-do."); render(); };
+render();
+</script></body></html>

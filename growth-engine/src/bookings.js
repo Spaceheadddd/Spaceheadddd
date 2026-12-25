@@ -170,7 +170,7 @@ function createBookings(db, books, engine) {
       db.prepare("INSERT INTO messages (tenant_id, contact_id, channel, to_addr, subject, body, status, direction) VALUES (?,?,?,?,?,?,?, 'out')").run(tenant, b.contact_id, "email", b.email, kind, "not sent: email address bounced", "skipped (bounced)");
       return;
     }
-    const base = process.env.PUBLIC_URL || "http://localhost:" + (process.env.PORT || 8787);
+    const base = process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || "http://localhost:" + (process.env.PORT || 8787);
     const svc = c.services[b.service]?.name || b.service, when = human(b.start), who = c.staff.find((s) => s.id === b.staff)?.name;
     const manage = `${base}/m/${b.manage_token}`, pol = book.policies?.cancellation || (c.cancellation_hours ? `Please give ${c.cancellation_hours} hours notice to cancel or change.` : "");
     const subject = { verify: `Please confirm your booking at ${book.name}`, confirmed: `Booking confirmed: ${svc}, ${when}`, cancelled: `Booking cancelled: ${svc}, ${when}`, rescheduled: `Booking moved: ${svc}, ${when}`, reminder: `Reminder: ${svc} ${when}`, verify_nudge: `Reminder: please confirm your booking at ${book.name}`, released: `We've released your unconfirmed booking at ${book.name}` }[kind];

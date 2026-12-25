@@ -107,6 +107,16 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
 
   // Demo receptionist pages (one per business built from its website).
   const demoHtml = require("fs").readFileSync(path.join(__dirname, "..", "public", "demo.html"), "utf8");
+  // Test console: list of sample businesses, chat links, staff screen.
+  const staffHtml = require("fs").readFileSync(path.join(__dirname, "..", "public", "staff.html"), "utf8");
+  const publicTenants = () => Object.values(books).filter((b) => !b.private_demo && b.tenant !== "us").map((b) => ({ id: b.tenant, name: b.name, niche: b.niche, chat: !!b.agents && Object.keys(b.agents).length > 0, calendar: !!b.booking, ordering: !!b.ordering }));
+  app.get("/demo-index", (c) => c.json(publicTenants()));
+  app.get("/staff", (c) => c.html(staffHtml));
+  app.get("/", (c) => c.html(`<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Growth engine (test)</title>
+<body style="font:16px/1.5 system-ui;max-width:520px;margin:0 auto;padding:18px;color:#1d2733;background:#f4f6f9"><h2 style="margin:4px 0">Growth engine - test site</h2>
+<p style="color:#5e6468;font-size:14px">Sample businesses only. Test mode: no real emails, texts or payments. Emails appear in the staff screen's Outbox.</p>
+${publicTenants().map((b) => `<div style="background:#fff;border:1px solid #e3e7ee;border-radius:12px;padding:12px 14px;margin:10px 0"><b>${b.name}</b><br><span style="color:#5e6468;font-size:13px">${b.niche}${b.calendar ? " &middot; calendar" : ""}${b.ordering ? " &middot; orders" : ""}</span><br>${b.chat ? `<a href="/demo/${b.id}">Chat as a customer</a> &middot; ` : ""}<a href="/staff#${b.id}">Staff screen</a></div>`).join("")}
+<p style="color:#5e6468;font-size:13px">Staff login: manager@demo.test with the test password.</p></body>`));
   app.get("/demo/:tenant", (c) => (books[c.req.param("tenant")]?.agents ? c.html(demoHtml) : c.text("No demo for this business", 404)));
   app.get("/demo-info/:tenant", (c) => { const b = books[c.req.param("tenant")]; return b ? c.json({ name: b.name, niche: b.niche }) : c.json({ error: "not found" }, 404); });
 
@@ -230,9 +240,23 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
   app.post("/v1/bookings/:id/cancel", async (c) => c.json(await bookings.cancel(c.get("tenant"), c.req.param("id"), { by: (await c.req.json().catch(() => ({}))).by || "staff" })));
   app.post("/v1/payments", async (c) => { const b = z.object({ contact: z.object({ email: z.string().email() }), amount: z.number().positive().max(10000), description: z.string().max(200), booking_id: z.string().optional() }).parse(await c.req.json());
     const { row } = engine.upsertContact(c.get("tenant"), b.contact, "payment"); return c.json(await payments.link(c.get("tenant"), { contact_id: row.id, booking_id: b.booking_id, amount: b.amount, description: b.description }), 201); });
-  app.get("/v1/menu", (c) => c.json(books[c.get("tenant")].catalog || null));
+  app.get("/v1/menu", (c) => { const b = books[c.get("tenant")]; return c.json(b.catalog || (b.booking ? { categories: [{ name: "Services", items: Object.entries(b.booking.services).map(([id, s]) => ({ id, ...s })) }] } : null)); });
   app.post("/v1/walkins", async (c) => c.json(await bookings.walkIn(c.get("tenant"), await c.req.json()), 201));
-  app.get("/v1/day", (c) => c.json(bookings.daySheet(c.get("tenant"), c.req.query("date") || require("./bookings").nowLocal(books[c.get("tenant")].booking?.timezone).date)));
+  // Orders (restaurants): list and move through received -> preparing -> ready -> collected/delivered.
+  app.get("/v1/orders", (c) => c.json(db.prepare("SELECT o.*, k.name, k.phone, k.email FROM orders o LEFT JOIN contacts k ON k.id = o.contact_id WHERE o.tenant_id = ? ORDER BY o.created_at DESC LIMIT 100").all(c.get("tenant")).map((o) => ({ ...o, items: JSON.parse(o.items || "[]") }))));
+  app.patch("/v1/orders/:id", async (c) => {
+    const { status } = z.object({ status: z.enum(["received", "preparing", "ready", "collected", "delivered", "cancelled"]) }).parse(await c.req.json());
+    const o = db.prepare("SELECT * FROM orders WHERE id = ? AND tenant_id = ?").get(c.req.param("id"), c.get("tenant")); if (!o) return c.json({ error: "not found" }, 404);
+    db.prepare("UPDATE orders SET status = ? WHERE id = ?").run(status, o.id);
+    const k = db.prepare("SELECT email, name FROM contacts WHERE id = ?").get(o.contact_id);
+    if (status === "ready" && k?.email) db.prepare("INSERT INTO messages (tenant_id, contact_id, channel, to_addr, subject, body, status, direction) VALUES (?,?,?,?,?,?,?, 'out')").run(o.tenant_id, o.contact_id, "email", k.email, `Your order is ready`, `Hi ${k.name || "there"}, your ${o.mode === "delivery" ? "order is on its way" : "order is ready to collect"}. Order ${o.id}.`, `${tenantMode(books[o.tenant_id])} (not sent)`);
+    await engine.handleEvent(o.tenant_id, { type: `order.${status}`, contact: { email: k?.email }, data: { order_id: o.id } }).catch(() => {});
+    return c.json({ ok: true, status });
+  });
+  // Outbox: every email/text/chat the engine prepared (in test mode nothing leaves; this is where you see it).
+  app.get("/v1/outbox", (c) => c.json(db.prepare("SELECT m.id, m.channel, m.to_addr, m.subject, m.body, m.status, m.direction, m.at, k.name FROM messages m LEFT JOIN contacts k ON k.id = m.contact_id WHERE m.tenant_id = ? ORDER BY m.id DESC LIMIT ?").all(c.get("tenant"), Math.min(300, Number(c.req.query("limit")) || 80))));
+  app.get("/v1/payments", (c) => c.json(db.prepare("SELECT p.*, k.name FROM payments p LEFT JOIN contacts k ON k.id = p.contact_id WHERE p.tenant_id = ? ORDER BY p.rowid DESC LIMIT 100").all(c.get("tenant"))));
+  app.get("/v1/day", (c) => !books[c.get("tenant")].booking ? c.json({ date: c.req.query("date") || "", bookings: [], waiting: [], no_calendar: true }) : c.json(bookings.daySheet(c.get("tenant"), c.req.query("date") || require("./bookings").nowLocal(books[c.get("tenant")].booking?.timezone).date)));
   app.get("/v1/agent/summary", (c) => c.json(agent.summary(c.get("tenant"))));
   app.post("/v1/agent/simulate", async (c) => {
     const { personas } = await c.req.json().catch(() => ({}));
@@ -277,6 +301,10 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
   app.post("/v1/bookings/:id/resend-verification", async (c) => c.json(await bookings.resendVerification(c.get("tenant"), c.req.param("id"))));
   app.post("/v1/email/check", async (c) => c.json(await checkEmail((await c.req.json()).email)));
 
+  // Test deployments: a manager login for each sample business (only when DEMO_STAFF_PASSWORD is set).
+  if (process.env.DEMO_STAFF_PASSWORD) for (const b of publicTenants()) {
+    if (!db.prepare("SELECT 1 FROM staff WHERE tenant_id = ? AND email = 'manager@demo.test'").get(b.id)) security.addStaff(b.id, { email: "manager@demo.test", name: "Demo manager", role: "manager", password: process.env.DEMO_STAFF_PASSWORD });
+  }
   return { app, engine, agent, bookings, payments, db, books, tasks, security, ops };
 }
 
