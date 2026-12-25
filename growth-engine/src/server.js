@@ -19,6 +19,8 @@ const { checkEmail } = require("./emailcheck");
 const guard = require("./guard");
 const webhooks = require("./webhooks");
 
+// Constant-time compare for secrets.
+function safeEq(a, b) { if (!b) return false; const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); }
 function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenants"), adminToken = process.env.ADMIN_TOKEN } = {}) {
   const books = loadAll(tenantsDir);
   for (const b of Object.values(books)) db.prepare("INSERT OR IGNORE INTO tenants (id, name) VALUES (?, ?)").run(b.tenant, b.name);
@@ -35,18 +37,36 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
   const ipOf = (c) => c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0].trim() || "local";
   const app = new Hono();
 
-  app.onError((err, c) => err.name === "ZodError" ? c.json({ error: "invalid input", issues: err.issues }, 400) : c.json({ error: err.message, ...(err.alternatives ? { alternatives: err.alternatives } : {}) }, err.status || 500));
+  // Security headers on every response.
+  app.use("*", async (c, next) => {
+    await next();
+    const h = c.res.headers;
+    h.set("X-Content-Type-Options", "nosniff"); h.set("X-Frame-Options", "DENY"); h.set("Referrer-Policy", "no-referrer");
+    h.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"); h.set("Cross-Origin-Opener-Policy", "same-origin");
+    if ((c.req.header("x-forwarded-proto") || new URL(c.req.url).protocol.replace(":", "")) === "https") h.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    if ((h.get("content-type") || "").includes("text/html")) h.set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'");
+    h.delete("X-Powered-By");
+  });
+  // Request size cap (stripe webhooks and chat messages are far smaller).
+  app.use("*", require("hono/body-limit").bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json({ error: "request too large" }, 413) }));
+  // Public pages that take tokens or create things: per-IP limits against guessing and spam.
+  const pubLimit = (key, n, ms) => async (c, next) => guard.rateLimit(`${key}:${ipOf(c)}`, n, ms) ? next() : c.json({ error: "too many requests, please wait" }, 429);
+  app.use("/v/*", pubLimit("tok", 30, 15 * 60e3)); app.use("/m/*", pubLimit("tok", 30, 15 * 60e3)); app.use("/pay/*", pubLimit("pay", 60, 15 * 60e3));
+  app.use("/b/*", pubLimit("bk", 60, 60e3)); app.use("/c/*/history", pubLimit("hist", 30, 60e3));
+  app.onError((err, c) => err.name === "ZodError" ? c.json({ error: "invalid input", issues: err.issues }, 400) : (err.status && err.status < 500) ? c.json({ error: err.message, ...(err.alternatives ? { alternatives: err.alternatives } : {}) }, err.status) : (console.error("error:", err), c.json({ error: "something went wrong" }, 500)));
   app.get("/health", (c) => {
     const failed = db.prepare("SELECT COUNT(*) n FROM tasks WHERE status = 'failed' AND updated_at > datetime('now','-1 day')").get().n;
     const stuck = db.prepare("SELECT COUNT(*) n FROM tasks WHERE assignee = 'engine' AND status IN ('queued','retry') AND run_at < ?").get(Date.now() - 15 * 60e3).n;
     const ai = db.prepare("SELECT COUNT(*) n, SUM(ok) ok FROM ai_calls WHERE at > datetime('now','-1 hour')").get();
-    return c.json({ ok: failed === 0 && stuck === 0, mode: globalMode(), tenants: Object.keys(books), tasks: { failed_24h: failed, overdue: stuck }, ai_last_hour: { calls: ai.n, ok: ai.ok || 0 } });
+    return c.json({ ok: failed === 0 && stuck === 0, mode: globalMode(), tenants: publicTenants().length, tasks: { failed_24h: failed, overdue: stuck }, ai_last_hour: { calls: ai.n, ok: ai.ok || 0 } });
   });
 
   // Staff sign-in (staff screen, phone app). Sessions last 12 hours.
   app.post("/staff/login", async (c) => {
     const { tenant, email, password } = await c.req.json().catch(() => ({}));
     if (!guard.rateLimit(`login:${ipOf(c)}`, 10, 15 * 60e3)) return c.json({ error: "too many attempts, try again in 15 minutes" }, 429);
+    // Per-account lock too, so a spread-out (many IPs) password guess still stops: 20 failures in an hour.
+    if (db.prepare("SELECT COUNT(*) n FROM audit_log WHERE action = 'staff.login_failed' AND actor = ? AND at > datetime('now','-1 hour')").get(String(email || "?")).n >= 20) return c.json({ error: "this account is temporarily locked, try again later" }, 429);
     const s = books[tenant] && security.login(tenant, email, password);
     security.audit(tenant || "?", email || "?", s ? "staff.login" : "staff.login_failed", "", "", ipOf(c));
     return s ? c.json(s) : c.json({ error: "email or password is incorrect" }, 401);
@@ -54,7 +74,7 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
   app.post("/staff/logout", (c) => { security.logout((c.req.header("authorization") || "").replace(/^Bearer\s+/i, "")); return c.json({ ok: true }); });
   // Admin: first manager account for a business.
   app.post("/admin/tenants/:tenant/staff", async (c) => {
-    if (!adminToken || c.req.header("authorization") !== `Bearer ${adminToken}`) return c.json({ error: "unauthorised" }, 401);
+    if (!safeEq(c.req.header("authorization") || "", adminToken ? `Bearer ${adminToken}` : null)) return c.json({ error: "unauthorised" }, 401);
     if (!books[c.req.param("tenant")]) return c.json({ error: "unknown tenant" }, 404);
     return c.json(security.addStaff(c.req.param("tenant"), await c.req.json()), 201);
   });
@@ -152,10 +172,11 @@ ${publicTenants().map((b) => `<div style="background:#fff;border:1px solid #e3e7
   app.get("/ical/:tenant/:token", (c) => { const b = books[c.req.param("tenant")]; if (!b?.booking?.ical_token || c.req.param("token") !== b.booking.ical_token + ".ics") return c.text("not found", 404); return c.body(bookings.ical(b.tenant), 200, { "content-type": "text/calendar" }); });
 
   // Booking links from emails: confirm (verify), manage (view + cancel).
+  const H = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   const page = (title, body) => c_html(`<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><title>${title}</title><body style="font-family:system-ui;max-width:420px;margin:40px auto;padding:0 16px;color:#1d2733"><h2>${title}</h2>${body}</body>`);
   function c_html(h) { return h; }
   app.get("/v/:token", async (c) => {
-    let b; try { b = await bookings.verify(c.req.param("token")); } catch (e) { return c.html(page("Link not valid", `<p>${e.message}</p><p>If you need help, reply to your booking email or contact the business directly.</p>`), 404); }
+    let b; try { b = await bookings.verify(c.req.param("token")); } catch (e) { return c.html(page("Link not valid", `<p>${H(e.message)}</p><p>If you need help, reply to your booking email or contact the business directly.</p>`), 404); }
     const what = `<p>${b.service}${b.staff ? ` with ${b.staff}` : ""}<br>${b.start.replace("T", " at ")}</p>`, again = `<p><a href="/demo/${b.tenant_id}">Book another time</a></p>`;
     const pages = {
       confirmed: ["Booking confirmed", `${what}<p>A confirmation with a calendar invite is on its way.</p>`],
@@ -171,7 +192,7 @@ ${publicTenants().map((b) => `<div style="background:#fff;border:1px solid #e3e7
   });
   app.get("/m/:token", (c) => {
     const b = bookings.byToken(c.req.param("token")); if (!b) return c.text("Link not valid", 404);
-    return c.html(page("Your booking", `<p>${books[b.tenant_id].booking.services[b.service]?.name || b.service}<br>${b.start.replace("T", " at ")}<br>Status: ${b.status}</p>${["booked", "pending"].includes(b.status) ? `<form method=post action="/m/${b.manage_token}/cancel"><button style="padding:10px 16px">Cancel booking</button></form>` : ""}`));
+    return c.html(page("Your booking", `<p>${H(books[b.tenant_id].booking.services[b.service]?.name || b.service)}<br>${H(b.start.replace("T", " at "))}<br>Status: ${H(b.status)}</p>${["booked", "pending"].includes(b.status) ? `<form method=post action="/m/${b.manage_token}/cancel"><button style="padding:10px 16px">Cancel booking</button></form>` : ""}`));
   });
   app.post("/m/:token/cancel", async (c) => {
     const b = bookings.byToken(c.req.param("token")); if (!b) return c.text("Link not valid", 404);
@@ -181,7 +202,7 @@ ${publicTenants().map((b) => `<div style="background:#fff;border:1px solid #e3e7
 
   // Payments: mock checkout (no Stripe key) and Stripe webhook.
   app.get("/pay/mock/:id", (c) => { const p = db.prepare("SELECT * FROM payments WHERE id = ?").get(c.req.param("id")); if (!p) return c.text("not found", 404);
-    return c.html(page("Test payment", `<p>${p.description}: $${(p.amount_cents / 100).toFixed(2)}</p><p>This is a test checkout. No money moves.</p>${p.status === "paid" ? "<p><b>Paid</b></p>" : `<form method=post><button style="padding:10px 16px">Pay (test)</button></form>`}`)); });
+    return c.html(page("Test payment", `<p>${H(p.description)}: $${(p.amount_cents / 100).toFixed(2)}</p><p>This is a test checkout. No money moves.</p>${p.status === "paid" ? "<p><b>Paid</b></p>" : `<form method=post><button style="padding:10px 16px">Pay (test)</button></form>`}`)); });
   app.post("/pay/mock/:id", async (c) => { if (tenantMode(books[db.prepare("SELECT tenant_id FROM payments WHERE id = ?").get(c.req.param("id"))?.tenant_id]) === "live") return c.text("mock payments are disabled in live mode", 403); await payments.markPaid(c.req.param("id")); return c.html(page("Payment received", "<p>Thanks! (test payment)</p>")); });
   app.get("/pay/done/:id", (c) => c.html(page("Thanks!", "<p>Your payment is being confirmed.</p>")));
   app.get("/pay/cancel/:id", (c) => c.html(page("Payment cancelled", "<p>No payment was taken.</p>")));
@@ -326,7 +347,7 @@ ${publicTenants().map((b) => `<div style="background:#fff;border:1px solid #e3e7
   app.post("/v1/email/check", async (c) => c.json(await checkEmail((await c.req.json()).email)));
 
   // Test deployments: a manager login for each sample business (only when DEMO_STAFF_PASSWORD is set).
-  if (process.env.DEMO_STAFF_PASSWORD) for (const b of publicTenants()) {
+  if (process.env.DEMO_STAFF_PASSWORD && globalMode() !== "live") for (const b of publicTenants()) {
     if (process.env.DEMO_STAFF_PASSWORD.length < 10) { console.warn("DEMO_STAFF_PASSWORD must be at least 10 characters - staff login not created"); break; }
     const ex = db.prepare("SELECT id FROM staff WHERE tenant_id = ? AND email = 'manager@demo.test'").get(b.id);
     if (ex) db.prepare("UPDATE staff SET pass_hash = ? WHERE id = ?").run(require("./security").hashPassword(process.env.DEMO_STAFF_PASSWORD), ex.id); // password changed in settings

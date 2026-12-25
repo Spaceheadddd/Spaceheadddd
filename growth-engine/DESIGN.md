@@ -815,3 +815,13 @@ A reminder goes out `booking.reminder_hours` (default 24) before each booking, o
 
 ### Webhooks
 One immediate attempt. If it fails, a `webhook.deliver` task retries for hours with backoff, signed with `x-engine-signature` and `x-engine-delivery` (use it to ignore duplicates).
+
+## 33. Security hardening (Dec 2026)
+- Staff screen: all customer text escaped (quotes too); links only become clickable for plain http(s) URLs. Fixes a stored XSS where a crafted chat message could run script in a staff browser.
+- Server pages (confirm, manage, pay) escape every dynamic value.
+- Headers on every response: CSP (self only, no framing, no base/object), X-Frame-Options DENY, nosniff, no-referrer, Permissions-Policy, COOP, HSTS on https.
+- 256 KB request cap. Internal errors return "something went wrong" (details only in server logs).
+- Per-IP limits on token pages (/v, /m), payment pages, public booking/enquiry APIs and chat history; per-IP and per-account login limits (10 per 15 min per IP, 20 failures an hour per account).
+- Constant-time admin token check. Demo manager logins never created in live mode. /health no longer lists business ids.
+- Already in place: API keys and sessions stored as SHA-256 hashes, scrypt passwords, 12 h sessions, role checks, audit log, idempotency, prompt-injection filter, AI spend caps. npm audit: 0 vulnerabilities.
+- Known gaps: CSP still allows inline script (the pages use inline handlers); staff session token lives in browser storage; no 2FA; Render free tier has no persistent disk (data resets).
