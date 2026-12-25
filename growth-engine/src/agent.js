@@ -218,7 +218,8 @@ function createAgent(db, engine, books, bookings, payments) {
     if (out.details && typeof out.details === "object") saveDetails(contact, out.details);
     // A booking waiting on details: book it once everything is in.
     const pend = JSON.parse(contact.data || "{}").pending_booking;
-    if (pend && !missingFields(book, contact).length && !["cancel", "reschedule", "book", "order", "pay"].includes(out.action)) { out.action = "book"; out.time ||= pend.time; out.service ||= pend.service; }
+    const gaveDetails = out.details && Object.keys(out.details).length || /\b(0[45]\d{2}\s?\d{3}\s?\d{3}|\S+@\S+\.\w+|yes|yep|lock it in|go ahead|book it)\b/i.test(text);
+    if (pend && gaveDetails && !missingFields(book, contact).length && !["cancel", "reschedule", "order", "pay"].includes(out.action)) { out.action = "book"; out.time = pend.time || out.time; out.service = pend.service || out.service; }
 
     // Hard rules that override the AI.
     if (isClinic(book) && CLINICAL_ADVICE.test(text) && out.action !== "book")
@@ -226,7 +227,8 @@ function createAgent(db, engine, books, bookings, payments) {
     if (COMPLAINT.test(text)) return handover(out.action === "handover" ? out.reply : "I'm really sorry about that. I'm passing this to a team member now so a person can sort it out.", "complaint/legal", "hard rule: complaint/legal", provider);
 
     let reply = out.reply, action = out.action;
-    if (/^(i'?ll take|i'?d like (to order|the)|can i get|yes,? i'?d like)/i.test(reply.trim())) reply = "Lovely choice. Anything else, or is that everything?";
+    if (/^(i'?ll take|i'?d like (to (order|book)|the)|can i get|yes,? i'?d like|i'?ll sort it out when i come|as for my (mobile|number|email))/i.test(reply.trim()) || /\[insert [^\]]*\]/i.test(reply))
+      reply = action === "book" ? "Lovely, let me lock that in." : "Lovely. Anything else I can help with, or shall I find you a time?";
     // Clear manage intents are decided by code, not left to the model.
     if (calendar && !["handover"].includes(action)) {
       const up = bookings.upcoming(tenantId, contact.id);
@@ -249,11 +251,16 @@ function createAgent(db, engine, books, bookings, payments) {
         } catch { if (action === "order") action = "none"; }
       } else action = "order";
     }
+    if (calendar && !out.time && /\b\d{1,2}(:\d\d)?\s?(am|pm)\b/i.test(text) && !bookings.parseWhen(tenantId, text)) {
+      const lastOut = [...turns].reverse().find((m) => m.direction === "out")?.body || "";
+      const day = bookings.dayFromText(tenantId, lastOut);
+      if (day) out.time = `${day} ${text.match(/\b\d{1,2}(:\d\d)?\s?(am|pm)\b/i)[0]}`;
+    }
     if (calendar && !orderTalk && ["none", "offer_times"].includes(action) && bookings.parseWhen(tenantId, text) && /\b(please|book|works|i'?ll take|i'?d like|can i (get|have|do)|lock (it|me) in|that one|perfect)\b/i.test(text)) action = "book";
     if (action !== "book" && action !== "reschedule" && CLAIMS_BOOKED.test(reply)) action = "book"; // let the calendar decide
     if (BOT_QUESTION.test(text) && !/\bAI\b|assistant/i.test(reply)) reply = `I'm an AI assistant for ${book.name}. ${reply}`;
 
-    const level = cfg.actions[action] || (["none", "offer_times", "show_options"].includes(action) ? "auto" : "approve");
+    const level = cfg.actions[action] || (["none", "offer_times", "show_options", "collect_details"].includes(action) ? "auto" : ["order", "book", "reschedule", "cancel"].includes(action) ? "auto_with_limits" : "approve");
     if (action === "handover") return handover(reply, out.topic || "other", "AI chose handover", provider);
     if (level === "never") return finish("blocked", reply, action, out.confidence, `action "${action}" is not allowed`, provider);
     if (level === "approve" || (level === "auto_with_limits" && (out.confidence ?? 0) < cfg.min_confidence) || (out.confidence ?? 0) < cfg.min_confidence * 0.8)
