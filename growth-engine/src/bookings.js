@@ -22,7 +22,13 @@ function nowLocal(tz = "Australia/Sydney", now = new Date()) {
 }
 
 // "saturday 11am", "tomorrow 2:30pm", "fri 4pm" -> { date, time } (next matching day, local)
+// Texting shorthand -> words the date parser knows.
+const SHORT = [[/\btm+r+w+\b|\btmo+\b|\b2moro+w?\b|\btomoz\b/gi, "tomorrow"], [/\btdy\b|\b2day\b/gi, "today"], [/\barvo\b/gi, "afternoon"], [/\btonite\b|\b2nite\b/gi, "tonight"],
+  [/\bnxt\b/gi, "next"], [/\bwknd\b|\bwkend\b/gi, "weekend"], [/\bmon\b(?!th)/gi, "monday"], [/\btues?\b/gi, "tuesday"], [/\bwed\b/gi, "wednesday"], [/\bthu(rs?)?\b/gi, "thursday"], [/\bfri\b/gi, "friday"], [/\bsat\b/gi, "saturday"], [/\bsun\b/gi, "sunday"],
+  [/\b(\d{1,2})\s?(ish)\b/gi, "$1"], [/\b(\d{1,2}(:\d{2})?)\s?(p|a)\b/gi, "$1$3m"]];
+const unshort = (s) => SHORT.reduce((x, [r, w]) => x.replace(r, w), String(s || ""));
 function parseWhen(text, tz) {
+  text = unshort(text);
   const { date: today, minutes } = nowLocal(tz);
   const ref = new Date(`${today}T${fromMin(minutes)}:00`);
   const r = chrono.en.parse(text, ref, { forwardDate: true })[0];
@@ -303,4 +309,4 @@ function createBookings(db, books, engine) {
   return { email, verify, resendVerification, cancel, releaseUnverified, upcoming, history, byToken: (t) => db.prepare("SELECT * FROM bookings WHERE manage_token = ?").get(t), dayFromText, availability, nextFree, create, walkIn, update, daySheet, ical, parseWhen: (t, text) => parseWhen(text, cfg(t).timezone) };
 }
 const human = (start) => new Date(start + ":00").toLocaleString("en-AU", { weekday: "long", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
-module.exports = { createBookings, parseWhen, nowLocal };
+module.exports = { createBookings, parseWhen, nowLocal, unshort };
