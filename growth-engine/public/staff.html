@@ -39,11 +39,11 @@ async function loginView() {
   const pre = location.hash.slice(1);
   $("#app").innerHTML = `<div class="login card"><h3 style="margin-top:0">Staff sign in</h3>
   <select id=t>${tenants.map((t) => `<option value="${t.id}" ${t.id === pre ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select>
-  <input id=e placeholder="Email" value="manager@demo.test" autocomplete=username><input id=pw type=password placeholder="Password" autocomplete=current-password>
+  <input id=e placeholder="Email" value="manager@demo.test" autocomplete=username autocapitalize=none autocorrect=off spellcheck=false><input id=pw type=password autocapitalize=none autocorrect=off placeholder="Password" autocomplete=current-password>
   <button class="b p" style="width:100%;padding:10px" onclick="login()">Sign in</button><p id=le class=err></p></div>`;
 }
 window.login = async () => {
-  const tenant = $("#t").value, r = await fetch("/staff/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tenant, email: $("#e").value, password: $("#pw").value }) });
+  const tenant = $("#t").value, r = await fetch("/staff/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tenant, email: $("#e").value.trim(), password: $("#pw").value.trim() }) });
   const j = await r.json(); if (!r.ok) return ($("#le").textContent = j.error);
   S = { ...j, tenant, name: tenants.find((t) => t.id === tenant)?.name || tenant }; localStorage.setItem("ge_staff", JSON.stringify(S)); tab = "today"; render();
 };

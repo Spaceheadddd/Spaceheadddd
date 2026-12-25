@@ -303,7 +303,10 @@ ${publicTenants().map((b) => `<div style="background:#fff;border:1px solid #e3e7
 
   // Test deployments: a manager login for each sample business (only when DEMO_STAFF_PASSWORD is set).
   if (process.env.DEMO_STAFF_PASSWORD) for (const b of publicTenants()) {
-    if (!db.prepare("SELECT 1 FROM staff WHERE tenant_id = ? AND email = 'manager@demo.test'").get(b.id)) security.addStaff(b.id, { email: "manager@demo.test", name: "Demo manager", role: "manager", password: process.env.DEMO_STAFF_PASSWORD });
+    if (process.env.DEMO_STAFF_PASSWORD.length < 10) { console.warn("DEMO_STAFF_PASSWORD must be at least 10 characters - staff login not created"); break; }
+    const ex = db.prepare("SELECT id FROM staff WHERE tenant_id = ? AND email = 'manager@demo.test'").get(b.id);
+    if (ex) db.prepare("UPDATE staff SET pass_hash = ? WHERE id = ?").run(require("./security").hashPassword(process.env.DEMO_STAFF_PASSWORD), ex.id); // password changed in settings
+    else security.addStaff(b.id, { email: "manager@demo.test", name: "Demo manager", role: "manager", password: process.env.DEMO_STAFF_PASSWORD });
   }
   return { app, engine, agent, bookings, payments, db, books, tasks, security, ops };
 }
