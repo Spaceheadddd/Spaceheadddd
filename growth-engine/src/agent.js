@@ -117,6 +117,19 @@ const fmt = (s) => new Date(s + ":00").toLocaleString("en-AU", { weekday: "long"
 const fmtShort = (s) => new Date(s + ":00").toLocaleString("en-AU", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).replace(/[.,]/g, "");
 
 let _tasks = null; const taskQueue = () => _tasks;
+// Payment card numbers (Luhn-valid 13-19 digits) and security codes are masked before anything is stored or sent to an AI.
+function luhn(d) { let s = 0; for (let i = 0; i < d.length; i++) { let n = +d[d.length - 1 - i]; if (i % 2) { n *= 2; if (n > 9) n -= 9; } s += n; } return s % 10 === 0; }
+function redactSensitive(s) {
+  return String(s || "").replace(/\b(?:\d[ -]?){12,18}\d\b/g, (m) => { const d = m.replace(/\D/g, ""); return d.length >= 13 && d.length <= 19 && luhn(d) ? "[card number removed]" : m; })
+    .replace(/\b(cvv|cvc|csc|security code)\s*[:#-]?\s*\d{3,4}\b/gi, "$1 [removed]").replace(/\b(exp(?:iry)?\.?)\s*\d{1,2}\s*\/\s*\d{2,4}\b/gi, "$1 [removed]");
+}
+// Links in AI replies: only our own pages and the business's own site survive; anything else is removed (stops phishing via the bot).
+function safeLinks(reply, book) {
+  // Allowed: our own address, plus any link the business itself put in its rulebook (booking page, socials, maps).
+  const fromBook = (JSON.stringify(book).match(/https?:\/\/[^\s"'\\)]+/g) || []);
+  const own = [process.env.PUBLIC_URL, process.env.RENDER_EXTERNAL_URL, ...fromBook].filter(Boolean).map((u) => { try { return new URL(u).hostname; } catch { return null; } }).filter(Boolean);
+  return String(reply || "").replace(/\bhttps?:\/\/[^\s)]+|\bwww\.[^\s)]+/gi, (u) => { try { const h = new URL(u.startsWith("http") ? u : "https://" + u).hostname; return own.some((o) => h === o || h.endsWith("." + o)) || h === "localhost" ? u : "[link removed]"; } catch { return "[link removed]"; } });
+}
 function createAgent(db, engine, books, bookings, payments) {
   // Suspensions also follow the device/network (IP), so a new email doesn't get around them.
   db.exec("CREATE TABLE IF NOT EXISTS abuse_ips (tenant_id TEXT, ip TEXT, until INTEGER, PRIMARY KEY (tenant_id, ip))");
@@ -171,9 +184,11 @@ function createAgent(db, engine, books, bookings, payments) {
     if (guard.aiCallsToday(db, tenantId) >= L.tenant_ai_per_day) return { decision: "held_for_approval", reply: "Thanks! A team member will get back to you shortly.", reason: "daily AI limit reached" };
 
     const { row: contact } = engine.upsertContact(tenantId, c, "chat");
+    text = redactSensitive(text); // card numbers etc. are never stored or sent to an AI provider
     logMsg.run(tenantId, contact.id, "chat", null, null, text, "received", "in");
     const turns = history.all(contact.id).reverse();
     const finish = (decision, reply, action, confidence, reason, provider, extra = {}) => {
+      if (provider && reply) reply = safeLinks(reply, book);
       const mode = tenantMode(book);
       const status = (decision === "sent" || decision === "handed_over") ? (mode === "live" ? "sent" : `${mode} (not sent)`) : decision;
       const shown = decision === "sent" || decision === "handed_over" ? reply : decision === "held_for_approval" ? "Thanks, a team member will get back to you shortly." : null;
@@ -334,7 +349,7 @@ function createAgent(db, engine, books, bookings, payments) {
 
     if ((action === "cancel" || action === "reschedule") && calendar) {
       const up = bookings.upcoming(tenantId, contact.id);
-      if (!up.length) return finish("sent", "I can't see an upcoming booking under your details. Could you tell me the email you booked with?", "none", out.confidence, "no booking found", provider);
+      if (!up.length) return finish("sent", "I can't see an upcoming booking from this chat. For privacy I can only change bookings made here, or you can use the manage link in your confirmation email.", "none", out.confidence, "no booking found", provider);
       const target = up[0];
       if (action === "cancel") {
         const r = await bookings.cancel(tenantId, target.id, { by: "customer" });

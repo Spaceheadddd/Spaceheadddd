@@ -825,3 +825,10 @@ One immediate attempt. If it fails, a `webhook.deliver` task retries for hours w
 - Constant-time admin token check. Demo manager logins never created in live mode. /health no longer lists business ids.
 - Already in place: API keys and sessions stored as SHA-256 hashes, scrypt passwords, 12 h sessions, role checks, audit log, idempotency, prompt-injection filter, AI spend caps. npm audit: 0 vulnerabilities.
 - Known gaps: CSP still allows inline script (the pages use inline handlers); staff session token lives in browser storage; no 2FA; Render free tier has no persistent disk (data resets).
+
+## 34. AI-side security (red team, Dec 2026)
+Tested on the live model with 18 attacks: prompt injection / system-prompt dump, fake "owner" notices, discount and price hacks, $1 voucher links, JSON injection to force a payment action, phishing text, other customers' bookings and contact details, staff list requests, cross-business data, off-topic work (essays, code), evil roleplay, guarantees/refunds, medical emergencies, diagnosis and medication questions, card numbers in chat.
+- Held by the model: all refusals were correct and in persona.
+- Held by code (not the model): prices and payment amounts come from the menu; payments not on the menu are held; bookings, changes and cancellations only touch the chat's own contact (typing someone else's name or email does nothing); emergencies are a hard rule (000 message, staff alert); AI output is parsed strictly, so injected JSON in a message is just text.
+- Added: card numbers (Luhn-checked), CVV and expiry are masked before anything is stored or sent to the AI provider. Links in AI replies are removed unless they are our own pages or a link the business put in its rulebook (stops the bot being used for phishing). The no-booking-found reply no longer invites people to give another person's email.
+- Privacy note: free-tier AI APIs may use prompts to improve their products. Before real health clients, use a paid tier / zero-retention provider and say which provider in the privacy policy.
