@@ -30,6 +30,7 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
   const security = createSecurity(db);
   guard.useStore(security.rateLimit);
   webhooks.setQueue(tasks);
+  agent.setTasks(tasks);
   const ops = registerOps({ db, books, engine, bookings, tasks, security });
   const ipOf = (c) => c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0].trim() || "local";
   const app = new Hono();
