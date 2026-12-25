@@ -17,6 +17,7 @@
  form{display:flex;gap:8px;padding:12px;border-top:1px solid #e3e7ee}
  input{flex:1;padding:10px 12px;border:1px solid #c9d3df;border-radius:10px;font-size:14px}
  form button{background:#1f3a5f;color:#fff;border:0;border-radius:10px;padding:0 16px;font-size:14px}
+.typing{display:inline-flex;gap:4px;padding:12px 14px}.typing span{width:7px;height:7px;border-radius:50%;background:#8a94a6;animation:tp 1.2s infinite}.typing span:nth-child(2){animation-delay:.2s}.typing span:nth-child(3){animation-delay:.4s}@keyframes tp{0%,60%,100%{opacity:.3;transform:translateY(0)}30%{opacity:1;transform:translateY(-3px)}}
 </style></head><body><div class="wrap">
 <header><h1 id="title">Receptionist</h1><p>AI receptionist demo, available 24/7</p></header>
 <div class="note" id="note">Sample business for testing. Test mode: no real emails, texts or payments.</div>
@@ -44,7 +45,11 @@ fetch("/demo-info/" + tenant).then(r => r.json()).then(i => {
 });
 async function send(text) {
   add("me", text);
+  const dots = document.createElement("div"); dots.className = "m ai typing"; dots.innerHTML = "<span></span><span></span><span></span>"; log.appendChild(dots); dots.scrollIntoView({ block: "end" });
+  const started = Date.now();
   const r = await fetch("/c/" + tenant, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, text }) }).then(r => r.json());
+  await new Promise((ok) => setTimeout(ok, Math.max(0, 700 - (Date.now() - started))));
+  dots.remove();
   add("ai", r.reply || r.error);
   if (r.options && r.options.length) buttons(r.options);
   if (r.decision === "handed_over") { const d = document.createElement("div"); d.className = "tag"; d.textContent = "Passed to the team (in a live setup they'd get an alert)"; log.appendChild(d); }
