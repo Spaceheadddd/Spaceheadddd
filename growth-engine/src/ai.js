@@ -47,7 +47,7 @@ async function complete(db, tenantId, aiCfg = {}, messages, purpose = "agent") {
           // Busy/overloaded (503, 500, timeouts): quick retries, a customer is waiting. Rate limits (429): longer waits.
           const busy = /\b(500|502|503|504)\b|overloaded|unavailable|timeout|ECONNRESET/i.test(e.message), limited = /\b429\b|rate|quota exceeded|RESOURCE_EXHAUSTED/i.test(e.message);
           // A live chat can't wait minutes: one quick retry, then fall through to the next provider. Background jobs can wait longer.
-          const live = /^agent/.test(purpose || "");
+          const live = /^agent/.test(purpose || "") && !process.env.BENCH; // the report card waits out limits instead
           if (!(busy || limited) || attempt >= (busy ? 2 : live ? 1 : Number(process.env.AI_RETRIES ?? 4))) throw e;
           await new Promise((r) => setTimeout(r, busy ? 1500 * (attempt + 1) : live ? 4000 : 15000 * (attempt + 1)));
         }

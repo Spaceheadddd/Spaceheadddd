@@ -120,6 +120,7 @@ const CUSTOMER_VOICE = /^(i'?ll take|i'?d like to (order|book)|my (mobile|number
 async function runModel(spec) {
   const [provider, ...m] = spec.split(":"); const model = m.join(":");
   process.env.AI_FORCE = provider;
+  process.env.BENCH = "1";
   if (provider === "workers-ai") process.env.WORKERS_AI_MODEL = model;
   if (provider === "gemini") process.env.GEMINI_MODEL = model;
   process.env.ENGINE_LOCAL_NOW ||= "2027-01-05T10:00"; // a Tuesday
@@ -226,6 +227,9 @@ if (require.main === module) {
       all.push(r);
       // The gate: same bar for every model. Passing models are recorded as approved; failing ones are removed.
       const stdFile = path.join(__dirname, "..", "model-standard.json"), std = JSON.parse(fs.readFileSync(stdFile, "utf8"));
+      // Provider outages/rate limits say nothing about the model's quality: such a run can't approve or reject.
+      const outages = (r.results || []).flatMap((s) => s.turns || []).filter((x) => /^AI unavailable/.test(x.reason || "")).length;
+      if (outages) { console.log(`  NO VERDICT: ${outages} turns hit provider limits or outages; rerun later (approval unchanged)`); continue; }
       const short = [["overall", r.score], ...AREAS.map((k) => [k, r.areas?.[k] ?? 0])].filter(([k, v]) => v < (std.min[k] ?? 0));
       {
         if (!short.length && !r.error) std.approved[spec] = { score: r.score, areas: r.areas, checked: new Date().toISOString().slice(0, 10) };
