@@ -37,7 +37,7 @@ const Rulebook = z.object({
   booking: z.object({
     timezone: z.string().default("Australia/Sydney"),
     hours: z.record(z.string()),                        // { mon: "09:00-17:00", sun: "closed" }
-    services: z.record(z.object({ name: z.string(), minutes: z.number().int().positive(), price: z.number().optional() })),
+    services: z.record(z.object({ name: z.string(), minutes: z.number().int().positive(), price: z.number().optional(), deposit: z.number().optional() })).default({}),
     staff: z.array(z.object({ id: z.string(), name: z.string(), services: z.array(z.string()).optional(), hours: z.record(z.string()).optional(), away: z.array(z.string()).optional() })).min(1),
     closed_dates: z.array(z.string()).default([]),       // public holidays, closures
     slot_minutes: z.number().int().positive().default(15),
@@ -45,7 +45,17 @@ const Rulebook = z.object({
     min_notice_minutes: z.number().int().min(0).default(30),
     walk_ins: z.boolean().default(true),
     ical_token: z.string().optional(),
+    require_verification: z.boolean().default(false),   // online/AI bookings stay "pending" until the customer clicks the email link
+    cancellation_hours: z.number().min(0).optional(),   // notice needed; later cancellations are flagged as late
+    max_bookings_per_customer_per_day: z.number().int().positive().default(3),
   }).optional(),
+  catalog: z.any().optional(),          // menu: { sample, currency, categories: [{ name, items: [{ id, name, price|price_from, minutes, description, benefits, options, deposit }] }] }
+  catalog_file: z.string().optional(),  // or load the business's own JSON/CSV
+  faqs: z.array(z.object({ q: z.string(), a: z.string() })).default([]),
+  policies: z.record(z.string()).optional(),   // cancellation, late_cancellation_fee, deposit, parking ...
+  billing: z.record(z.union([z.string(), z.boolean()])).optional(), // health funds, HICAPS, Medicare, bulk billing, NDIS, DVA ...
+  limits: z.record(z.number()).optional(),
+  payments_enabled: z.boolean().default(false),
   agent: AgentCfg.optional(),
   agents: z.record(AgentCfg).default({}),
   compliance: z.object({ consent_required: z.boolean().default(true) }).default({}),
@@ -80,6 +90,12 @@ function loadAll(dir) {
     if (!parsed.success) throw new Error(`Rulebook ${f} is invalid:\n` + parsed.error.issues.map((i) => ` - ${i.path.join(".")} ${i.message}`).join("\n"));
     const b = parsed.data;
     if (b.agent && b.agent.enabled && !Object.keys(b.agents).length) b.agents = { default: b.agent };
+    const cat = require("./catalog");
+    if (b.catalog_file) b.catalog = cat.loadFile(path.resolve(dir, b.catalog_file));
+    if (b.catalog === "sample") b.catalog = cat.sampleFor(b.niche || "");
+    if (b.billing === undefined && b.catalog?.sample && /clinic|physio|podiat|chiro|health/.test(b.niche || "")) b.billing = { ...cat.SAMPLE_BILLING.clinic, note: "sample - confirm with the business" };
+    if (b.booking && b.catalog && !Object.keys(b.booking.services).length) b.booking.services = cat.servicesFromCatalog(b.catalog);
+    if (b.booking && !Object.keys(b.booking.services).length) throw new Error(`Rulebook ${f}: booking needs services (or a catalog with minutes)`);
     books[b.tenant] = b;
   }
   return books;

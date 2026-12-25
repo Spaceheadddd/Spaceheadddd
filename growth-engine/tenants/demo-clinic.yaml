@@ -1,0 +1,23 @@
+tenant: demo-clinic
+name: Merewether Physio (demo)
+niche: clinic
+mode: test
+catalog: sample            # sample appointment types and prices; billing below is sample too
+billing:
+  health_funds: "All major health funds; claim on the spot with HICAPS"
+  medicare: "Medicare rebates available with a GP Chronic Disease Management (CDM) referral, up to 5 sessions a year"
+  bulk_billing: "Not bulk billed; gap payment applies"
+  ndis: "Self- and plan-managed NDIS participants welcome"
+  dva: "DVA accepted with a referral"
+  workcover: "WorkCover and CTP claims accepted with a claim number"
+policies: { cancellation: "Please give 24 hours notice.", parking: "Free parking out the front" }
+booking:
+  hours: { mon: "07:00-18:00", tue: "07:00-18:00", wed: "07:00-18:00", thu: "07:00-19:00", fri: "07:00-17:00", sat: "08:00-12:00", sun: closed }
+  staff: [{ id: kim, name: Kim (physio) }, { id: raj, name: Raj (physio) }]
+  cancellation_hours: 24
+  closed_dates: [2026-12-25, 2026-12-26, 2027-01-01, 2027-01-26]
+agents: { receptionist: { preset: receptionist } }
+states: [new, booked, completed, lost]
+templates: { recall: { subject: "Time for a check-in?", body: "Hi {{name}}, how's it all feeling? Book a follow-up any time.", promotional: true } }
+events:
+  booking.completed: [{ set_state: completed }, { schedule: { template: recall, after: 42d } }]

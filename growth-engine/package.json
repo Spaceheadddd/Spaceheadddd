@@ -5,14 +5,17 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node --no-warnings src/server.js",
-    "test": "node --no-warnings test/e2e.js && node --no-warnings test/agent.js && node --no-warnings test/demo.js && node --no-warnings test/bookings.js"
+    "test": "node --no-warnings test/e2e.js && node --no-warnings test/agent.js && node --no-warnings test/demo.js && node --no-warnings test/bookings.js && node --no-warnings test/features.js"
   },
   "keywords": [],
   "author": "",
   "license": "UNLICENSED",
   "dependencies": {
     "@hono/node-server": "^2.2.0",
+    "chrono-node": "^2.10.3",
     "hono": "^5.0.5",
+    "ics": "^3.14.0",
+    "luxon": "^3.7.2",
     "nodemailer": "^11.1.0",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"

@@ -1,0 +1,21 @@
+tenant: demo-spa
+name: Harbour Day Spa (demo)
+niche: spa
+mode: test
+catalog: sample            # sample menu and prices for the demo; replace with catalog_file: menu.csv for a real client
+payments_enabled: true
+policies: { cancellation: "Please give 24 hours notice to cancel or change.", late_cancellation_fee: "50% of the treatment price", parking: "Free parking behind the building" }
+faqs:
+  - { q: "Do you sell gift vouchers?", a: "Yes, any amount from $50, emailed instantly." }
+  - { q: "What should I bring?", a: "Just yourself. Robes, towels and slippers are provided." }
+booking:
+  hours: { mon: closed, tue: "09:00-17:00", wed: "09:00-17:00", thu: "09:00-19:00", fri: "09:00-17:00", sat: "09:00-15:00", sun: closed }
+  staff: [{ id: mia, name: Mia }, { id: leah, name: Leah }]
+  require_verification: true
+  cancellation_hours: 24
+  closed_dates: [2026-12-25, 2026-12-26, 2027-01-01, 2027-01-26]
+agents: { receptionist: { preset: receptionist } }
+states: [new, captured, booked, completed, lost]
+templates: { thanks: { subject: "Thanks for visiting {{business}}", body: "Thanks {{name}}, we hope you feel great." } }
+events:
+  booking.completed: [{ set_state: completed }, { schedule: { template: thanks, after: 3h } }]

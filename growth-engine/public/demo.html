@@ -26,11 +26,14 @@
 </div><script>
 const tenant = location.pathname.split("/").pop(), email = "visitor-" + Math.random().toString(36).slice(2) + "@demo.invalid";
 const log = document.getElementById("log");
-const add = (cls, text) => { const d = document.createElement("div"); d.className = "m " + cls; d.textContent = text; log.appendChild(d); log.scrollTop = 1e9; };
+const add = (cls, text) => { const d = document.createElement("div"); d.className = "m " + cls;
+  for (const part of String(text).split(/(https?:\/\/\S+)/)) { if (/^https?:/.test(part)) { const a = document.createElement("a"); a.href = part.replace(/[.,)]$/, ""); a.target = "_blank"; a.textContent = "Open link"; a.style.color = "inherit"; d.appendChild(a); } else d.appendChild(document.createTextNode(part)); }
+  log.appendChild(d); log.scrollTop = 1e9; };
+const buttons = (opts) => { const w = document.createElement("div"); w.className = "chips"; w.style.padding = "0"; for (const o of opts) { const b = document.createElement("button"); b.textContent = o; b.onclick = () => { w.remove(); send(o); }; w.appendChild(b); } log.appendChild(w); log.scrollTop = 1e9; };
 fetch("/demo-info/" + tenant).then(r => r.json()).then(i => {
   document.getElementById("title").textContent = i.name; document.title = i.name + " - receptionist demo";
   add("ai", `Hi! I'm the AI receptionist for ${i.name}. Ask me anything or I can help you book.`);
-  for (const q of ["What are your hours?", "Where are you located?", "Can I book an appointment?", "How much does it cost?"]) {
+  for (const q of ["What do you offer?", "What are your hours?", "Can I book an appointment?", "How much does it cost?"]) {
     const b = document.createElement("button"); b.textContent = q; b.onclick = () => send(q); document.getElementById("chips").appendChild(b);
   }
 });
@@ -38,6 +41,7 @@ async function send(text) {
   add("me", text);
   const r = await fetch("/c/" + tenant, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, name: "Demo visitor", text }) }).then(r => r.json());
   add("ai", r.reply || r.error);
+  if (r.options && r.options.length) buttons(r.options);
   if (r.decision === "handed_over") { const d = document.createElement("div"); d.className = "tag"; d.textContent = "Passed to the team (in a live setup they'd get an alert)"; log.appendChild(d); }
 }
 document.getElementById("f").onsubmit = e => { e.preventDefault(); const t = document.getElementById("t"); if (t.value.trim()) send(t.value.trim()); t.value = ""; };

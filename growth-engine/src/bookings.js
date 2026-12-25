@@ -1,6 +1,11 @@
 // Bookings: one calendar per business that every channel writes to (online, AI agent, phone, walk-in, manual, external).
 // Times are stored as the business's local wall-clock time ("2026-12-26T10:30"), which suits single-location businesses.
+const crypto = require("crypto");
+const chrono = require("chrono-node");
+const ics = require("ics");
 const { newId } = require("./db");
+const { tenantMode } = require("./mode");
+const { sendEmail } = require("./channels");
 
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const pad = (n) => String(n).padStart(2, "0");
@@ -18,6 +23,17 @@ function nowLocal(tz = "Australia/Sydney", now = new Date()) {
 
 // "saturday 11am", "tomorrow 2:30pm", "fri 4pm" -> { date, time } (next matching day, local)
 function parseWhen(text, tz) {
+  const { date: today, minutes } = nowLocal(tz);
+  const ref = new Date(`${today}T${fromMin(minutes)}:00`);
+  const r = chrono.en.parse(text, ref, { forwardDate: true })[0];
+  if (r && r.start.isCertain("hour")) {
+    const d = r.start.date();
+    if (!r.start.isCertain("day") && !r.start.isCertain("weekday") && d < ref) d.setDate(d.getDate() + 1);
+    return { date: dateStr(d), time: `${pad(d.getHours())}:${pad(d.getMinutes())}` };
+  }
+  return parseWhenBasic(text, tz);
+}
+function parseWhenBasic(text, tz) {
   const s = text.toLowerCase();
   const tm = /(\d{1,2})(?::(\d{2}))?\s?(am|pm)/.exec(s);
   const { date: today } = nowLocal(tz);
@@ -63,12 +79,13 @@ function createBookings(db, books, engine) {
 
   // Next few free times across the coming days (used by the AI receptionist).
   // Spread out (at least `gap` minutes apart, max 3 per day) so the customer gets a real choice.
-  function nextFree(tenant, svcId, days = 7, max = 6, { date, gap = 90 } = {}) {
+  function nextFree(tenant, svcId, days = 7, max = 6, { date, gap = 90, between } = {}) {
     const c = cfg(tenant); const res = []; const d = new Date((date || nowLocal(c.timezone).date) + "T12:00:00");
     for (let i = 0; i < (date ? 1 : days) && res.length < max; i++, d.setDate(d.getDate() + 1)) {
       let last = -1e9, perDay = 0;
       for (const s of availability(tenant, { date: dateStr(d), service: svcId || Object.keys(c.services)[0] })) {
         const m = toMin(s.start.slice(11));
+        if (between && (m < between[0] || m >= between[1])) continue;
         if (m - last >= gap && perDay < (date ? max : 3)) { res.push(s); last = m; perDay++; }
         if (res.length >= max) break;
       }
@@ -77,7 +94,7 @@ function createBookings(db, books, engine) {
   }
 
   // Create a booking from any channel. Refuses double-bookings (409) and suggests alternatives.
-  async function create(tenant, { contact = {}, service: svcId, start, staff: staffId, source = "manual", notes = "", status = "booked" }) {
+  async function create(tenant, { contact = {}, service: svcId, start, staff: staffId, source = "manual", notes = "", status = "booked", verified = false, quiet = false }) {
     const c = cfg(tenant), svc = service(c, svcId);
     const date = start.slice(0, 10), m = toMin(start.slice(11, 16));
     const end = `${date}T${fromMin(m + svc.minutes + (c.buffer_minutes || 0))}`;
@@ -87,9 +104,14 @@ function createBookings(db, books, engine) {
       const alt = [...new Set(availability(tenant, { date, service: svc.id, staff: staffId }).map((a) => a.start))].filter((s) => Math.abs(toMin(s.slice(11)) - m) <= 180).slice(0, 4);
       throw Object.assign(new Error("that time is not available"), { status: 409, alternatives: alt });
     }
+    const perDay = db.prepare("SELECT COUNT(*) n FROM bookings b JOIN contacts c ON c.id = b.contact_id WHERE b.tenant_id = ? AND c.email = ? AND date(b.created_at) = date('now') AND b.status != 'cancelled'").get(tenant, (contact.email || "").toLowerCase()).n;
+    if (contact.email && ["online", "agent"].includes(source) && perDay >= (c.max_bookings_per_customer_per_day || 3)) throw Object.assign(new Error("too many bookings for this customer today"), { status: 429 });
+    if (["online", "agent"].includes(source) && c.require_verification && status === "booked" && !verified) status = "pending";
     const { row } = engine.upsertContact(tenant, contact, source);
     const id = newId("bk");
     q.insert.run(id, tenant, row.id, svc.id, st.id, start, end, status, source, notes);
+    db.prepare("UPDATE bookings SET manage_token = ? WHERE id = ?").run(crypto.randomBytes(16).toString("hex"), id);
+    if (!quiet) await email(tenant, id, status === "pending" ? "verify" : "confirmed");
     await engine.handleEvent(tenant, { type: "booking.created", contact: { email: row.email }, data: { booking_id: id, time: human(start), service: svc.name, staff: st.name, source } }).catch(() => {});
     return view(q.get.get(tenant, id), c);
   }
@@ -113,9 +135,10 @@ function createBookings(db, books, engine) {
   async function update(tenant, id, { status, start, staff }) {
     const c = cfg(tenant); const b = q.get.get(tenant, id);
     if (!b) throw Object.assign(new Error("booking not found"), { status: 404 });
+    if (status === "cancelled") return cancel(tenant, id, { by: "staff" });
     if (start || staff) {
       db.prepare("UPDATE bookings SET status = 'cancelled' WHERE id = ?").run(id); // free the old slot while checking
-      try { const nb = await create(tenant, { contact: { email: db.prepare("SELECT email FROM contacts WHERE id = ?").get(b.contact_id)?.email }, service: b.service, start: start || b.start, staff: staff || b.staff, source: b.source, notes: b.notes }); db.prepare("UPDATE bookings SET notes = 'rescheduled to ' || ? WHERE id = ?").run(nb.id, id); return nb; }
+      try { const nb = await create(tenant, { contact: { email: db.prepare("SELECT email FROM contacts WHERE id = ?").get(b.contact_id)?.email }, service: b.service, start: start || b.start, staff: staff || b.staff, source: b.source, notes: b.notes, verified: b.status === "booked", quiet: true }); db.prepare("UPDATE bookings SET notes = 'rescheduled to ' || ? WHERE id = ?").run(nb.id, id); return nb; }
       catch (e) { db.prepare("UPDATE bookings SET status = ? WHERE id = ?").run(b.status, id); throw e; }
     }
     if (!["booked", "arrived", "in_progress", "completed", "no_show", "cancelled"].includes(status)) throw Object.assign(new Error("bad status"), { status: 400 });
@@ -138,6 +161,69 @@ function createBookings(db, books, engine) {
     return w.id;
   }
 
+  // Confirmation emails (with calendar invite). In test/shadow mode they are stored, not sent.
+  async function email(tenant, id, kind) {
+    const c = cfg(tenant), book = books[tenant], b = db.prepare("SELECT b.*, k.email, k.name FROM bookings b LEFT JOIN contacts k ON k.id = b.contact_id WHERE b.id = ?").get(id);
+    if (!b?.email) return;
+    const base = process.env.PUBLIC_URL || "http://localhost:" + (process.env.PORT || 8787);
+    const svc = c.services[b.service]?.name || b.service, when = human(b.start), who = c.staff.find((s) => s.id === b.staff)?.name;
+    const manage = `${base}/m/${b.manage_token}`, pol = book.policies?.cancellation || (c.cancellation_hours ? `Please give ${c.cancellation_hours} hours notice to cancel or change.` : "");
+    const subject = { verify: `Please confirm your booking at ${book.name}`, confirmed: `Booking confirmed: ${svc}, ${when}`, cancelled: `Booking cancelled: ${svc}, ${when}`, rescheduled: `Booking moved: ${svc}, ${when}` }[kind];
+    const lines = {
+      verify: [`Hi ${b.name || "there"},`, `Please confirm your booking for ${svc}${who ? ` with ${who}` : ""} on ${when}:`, `${base}/v/${b.manage_token}`, "Unconfirmed bookings are released after 2 hours."],
+      confirmed: [`Hi ${b.name || "there"},`, `You're booked in for ${svc}${who ? ` with ${who}` : ""} on ${when} at ${book.name}.`, `Change or cancel: ${manage}`, pol],
+      cancelled: [`Hi ${b.name || "there"},`, `Your ${svc} booking on ${when} has been cancelled.`, b.late_cancel ? (book.policies?.late_cancellation_fee ? `As this was within the notice period, a late cancellation fee may apply: ${book.policies.late_cancellation_fee}.` : "") : "", `Book again any time: ${base}/demo/${tenant}`],
+      rescheduled: [`Hi ${b.name || "there"},`, `Your booking has moved to ${when}.`, `Change or cancel: ${manage}`],
+    }[kind].filter(Boolean).join("\n\n");
+    let attachments;
+    if (kind === "confirmed" || kind === "rescheduled") {
+      const [y, mo, d] = b.start.slice(0, 10).split("-").map(Number), [h, mi] = b.start.slice(11).split(":").map(Number), [eh, em] = b.end.slice(11).split(":").map(Number);
+      const ev = ics.createEvent({ start: [y, mo, d, h, mi], startInputType: "local", end: [y, mo, d, eh, em], endInputType: "local", title: `${svc} - ${book.name}`, description: `Manage: ${manage}`, uid: `${b.id}@growth-engine` });
+      if (!ev.error) attachments = [{ filename: "booking.ics", content: ev.value, contentType: "text/calendar" }];
+    }
+    const mode = tenantMode(book);
+    const r = mode === "live" ? await sendEmail({ to: b.email, subject, text: lines, attachments }) : { channel: "email", status: `${mode} (not sent)` };
+    db.prepare("INSERT INTO messages (tenant_id, contact_id, channel, to_addr, subject, body, status, direction) VALUES (?,?,?,?,?,?,?, 'out')").run(tenant, b.contact_id, r.channel, b.email, subject, lines + (attachments ? "\n\n[attached: booking.ics]" : ""), r.status);
+  }
+
+  // Customer clicks the link in the email.
+  async function verify(token) {
+    const b = db.prepare("SELECT * FROM bookings WHERE manage_token = ?").get(token);
+    if (!b) throw Object.assign(new Error("link not valid"), { status: 404 });
+    if (b.status === "pending") { db.prepare("UPDATE bookings SET status = 'booked' WHERE id = ?").run(b.id); await email(b.tenant_id, b.id, "confirmed"); }
+    return view(q.get.get(b.tenant_id, b.id), cfg(b.tenant_id));
+  }
+
+  // Cancel by customer (link or AI) or staff. Inside the notice period it is flagged as a late cancellation.
+  async function cancel(tenant, id, { by = "customer" } = {}) {
+    const c = cfg(tenant), b = q.get.get(tenant, id);
+    if (!b) throw Object.assign(new Error("booking not found"), { status: 404 });
+    if (["cancelled", "completed", "no_show"].includes(b.status)) return view(b, c);
+    const now = nowLocal(c.timezone), startMin = (new Date(b.start + ":00") - new Date(`${now.date}T${fromMin(now.minutes)}:00`)) / 60000;
+    const late = by === "customer" && c.cancellation_hours && startMin < c.cancellation_hours * 60 ? 1 : 0;
+    db.prepare("UPDATE bookings SET status = 'cancelled', late_cancel = ? WHERE id = ?").run(late, id);
+    const em = db.prepare("SELECT email FROM contacts WHERE id = ?").get(b.contact_id)?.email;
+    await engine.handleEvent(tenant, { type: "booking.cancelled", contact: { email: em }, data: { booking_id: id, late: !!late, by } }).catch(() => {});
+    await email(tenant, id, "cancelled");
+    await seatWaiting(tenant);
+    return { ...view(q.get.get(tenant, id), c), late_cancel: !!late };
+  }
+
+  // Release unconfirmed bookings after a while (run from the timer loop).
+  function releaseUnverified(hours = 2) {
+    return db.prepare("UPDATE bookings SET status = 'cancelled', notes = 'not confirmed in time' WHERE status = 'pending' AND created_at < datetime('now', ?)").run(`-${hours} hours`).changes;
+  }
+
+  // A customer's upcoming bookings (for "cancel my booking", "move my appointment", and memory).
+  function upcoming(tenant, contactId) {
+    const c = cfg(tenant), now = nowLocal(c.timezone);
+    return db.prepare("SELECT * FROM bookings WHERE tenant_id = ? AND contact_id = ? AND status IN ('booked','pending') AND start >= ? ORDER BY start").all(tenant, contactId, `${now.date}T00:00`).map((b) => view(b, c));
+  }
+  function history(tenant, contactId) {
+    const c = books[tenant]?.booking; if (!c) return [];
+    return db.prepare("SELECT * FROM bookings WHERE tenant_id = ? AND contact_id = ? ORDER BY start DESC LIMIT 5").all(tenant, contactId).map((b) => view(b, c));
+  }
+
   function daySheet(tenant, date) {
     const c = cfg(tenant);
     return { date, bookings: q.day.all(tenant, date).filter((b) => b.status !== "waiting").map((b) => view(b, c)), waiting: q.waiting.all(tenant).map((b) => view(b, c)) };
@@ -156,7 +242,7 @@ function createBookings(db, books, engine) {
   const view = (b, c) => b && ({ id: b.id, service: c.services[b.service]?.name || b.service, staff: c.staff.find((s) => s.id === b.staff)?.name || null, start: b.start, end: b.end, status: b.status, source: b.source, customer: b.name || undefined, notes: b.notes || undefined });
   // "anything Wednesday?" -> that date
   function dayFromText(tenant, text) { const w = parseWhen(text.replace(/\d{1,2}(:\d{2})?\s?(am|pm)/gi, "") + " 12pm", cfg(tenant).timezone); return w?.date || null; }
-  return { dayFromText, availability, nextFree, create, walkIn, update, daySheet, ical, parseWhen: (t, text) => parseWhen(text, cfg(t).timezone) };
+  return { email, verify, cancel, releaseUnverified, upcoming, history, byToken: (t) => db.prepare("SELECT * FROM bookings WHERE manage_token = ?").get(t), dayFromText, availability, nextFree, create, walkIn, update, daySheet, ical, parseWhen: (t, text) => parseWhen(text, cfg(t).timezone) };
 }
 const human = (start) => new Date(start + ":00").toLocaleString("en-AU", { weekday: "long", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 module.exports = { createBookings, parseWhen, nowLocal };

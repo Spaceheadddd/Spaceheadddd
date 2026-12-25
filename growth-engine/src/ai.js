@@ -68,8 +68,19 @@ function mockReply(messages) {
   // sales agent
   const j = (reply, action = "none", confidence = 0.9, extra = {}) => JSON.stringify({ reply, action, confidence, ...extra });
   // Grounded answers from the business facts (offline stand-in for a real model in demos and tests)
-  const facts = (/Facts about the business:\n([\s\S]*?)\n\n/.exec(sys) || [])[1] || "";
+  const facts = (/(?:Facts about the business|FACTS):\n([\s\S]*?)(?:\n\n|$)/.exec(sys) || [])[1] || "";
   const line = (k) => (facts.split("\n").find((l) => l.toLowerCase().startsWith(k)) || "").replace(/^[^:]+:\s*/, "");
+  const billing = (/BILLING \/ INSURANCE:\n((?:- .*\n?)*)/.exec(sys) || [])[1] || "";
+  if (/\b(health fund|hicaps|bulk ?bill|medicare|ndis|dva|private health|rebate|insurance)\b/.test(last))
+    return billing ? j(`Good question. ${billing.split("\n").filter(Boolean).map((l) => l.replace(/^- /, "")).slice(0, 3).join(". ")}. Would you like to book?`, "none", 0.9) : j("I'll get the team to confirm that for you.", "handover", 0.8, { topic: "billing" });
+  if (/what do you (offer|have|do)|menu|options|services\??$/.test(last)) return j("Here's what we offer. Tap one to see more.", "show_options", 0.9);
+  if (/\bcancel (my|the)\b/.test(last)) return j("No problem, I'll cancel that for you.", "cancel", 0.9);
+  if (/\b(move|reschedule|change) (my|the)\b/.test(last)) { const t3 = /(\w+day) (\d+\s?(am|pm))/.exec(last); return j("Sure, let me move that.", "reschedule", 0.9, t3 ? { time: `${t3[1]} ${t3[2]}` } : {}); }
+  if (/\b(voucher|deposit|pay now|prepay)\b/.test(last)) { const amt = /\$(\d+)/.exec(last) || /voucher[^$]*\$\s?(\d+)/i.exec(sys); return j("Lovely, I can set that up.", "pay", 0.9, { amount: amt ? +amt[1] : 50, description: /voucher/.test(last) ? "Gift voucher" : "Deposit" }); }
+  if (/\b(back|neck|shoulder|knee) (pain|is sore|hurts)|sore (back|neck)/.test(last) && /assessment/i.test(sys))
+    return j("Sorry to hear that. Our Initial assessment ($95, 45 min) is the best place to start: the practitioner assesses it properly and gives you a clear plan, with hands-on treatment in the first session. Would you like a time this week?", "none", 0.9);
+  if (/\bremember\b|\busual\b|\blast time\b/.test(last) && /WHAT YOU KNOW ABOUT THIS CUSTOMER/.test(sys)) { const mem = /Bookings: ([^\n]+)/.exec(sys); return j(mem ? `Welcome back! Last time you had ${mem[1].split(";")[0]}. Same again?` : "Welcome back!", "none", 0.9); }
+  if (/\bprefer (\w+)\b/.test(last)) return j("Noted, I'll remember that.", "none", 0.9, { remember: `prefers ${/\bprefer (\w+)\b/.exec(last)[1]}` });
   const bookingLine = line("booking");
   if (/\b(book|appointment|reserv|table for)\b/.test(last) && /^online at (\S+)/.test(bookingLine) && !/(\w+day) (\d+\s?(am|pm))|book me|works\. book/.test(last))
     return j(`You can book online here: ${/^online at (\S+)/.exec(bookingLine)[1]}. Want me to help you pick a time?`, "send_link", 0.9);

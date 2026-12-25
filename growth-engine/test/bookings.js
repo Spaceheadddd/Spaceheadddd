@@ -71,7 +71,7 @@ let pass = 0; const ok = (n) => { pass++; console.log("  PASS", n); };
   assert.match(c2.reply, /You're booked: Skin fade with \w+, Wednesday 6 January at 2:00 pm/);
   await chat("Wednesday 2pm works. Book me in please", "x1@x.test");
   const c3 = (await chat("Wednesday 2pm works. Book me in please", "x2@x.test")).body;
-  assert.match(c3.reply, /taken.*I can do/);
+  assert.match(c3.reply, /(taken|gone).*I can do/);
   day = (await req("GET", `/v1/day?date=${T}`, null, key)).body;
   assert.equal(day.bookings.filter((b) => b.start === `${T}T14:00` && b.status === "booked").length, 2);
   console.log(`    AI: "${c1.reply}"\n    AI: "${c2.reply}"\n    AI: "${c3.reply}"`);

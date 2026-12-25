@@ -32,6 +32,12 @@
 | 22 | Agent roles and website-built demos |
 | 23 | Bookings: one calendar for every channel |
 | 24 | AI staff roster (to discuss) |
+| 25 | Real-model test results |
+| 26 | Models |
+| 27 | Abuse protection |
+| 28 | Menus, prices, FAQs, policies, billing |
+| 29 | Payments |
+| 30 | Booking confirmations, cancellations, memory, conversion |
 
 ---
 
@@ -650,3 +656,87 @@ These are the planned agent roles. Each one becomes a preset (Section 22.1) and 
 **Website-built demos with the real model:** fact sheets now pick up multiple locations and phone numbers (Antojitos, Footprints Podiatry), services and payment options (Cameron Park Vet), and cancellation policy (Craft Skin Co). Questions were answered correctly, and diagnosis, refunds and unlisted prices were handed over.
 
 **Setup:** `CF_ACCOUNT_ID=<id>`, with the token held by the environment's secret store (proxy-injected, not in code), and `CF_API_TOKEN=proxy-injected` as a placeholder.
+
+---
+
+## 26. Models
+
+| Use | Default (free) | Fallback | Client's own |
+|---|---|---|---|
+| Receptionist / sales chat | Workers AI `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | Gemini `gemini-2.5-flash` (free tier) | OpenAI, Anthropic, Groq, OpenRouter, Ollama via `ai: { provider, model, key_env }` |
+| Website fact sheets | Same | Same | Same |
+| Offline tests | Built-in scripted stand-in (`AI_FORCE=mock`) | | |
+
+If every provider fails, the message is **held for a person**, never sent unchecked. A reply that isn't valid JSON gets one automatic retry, then is held.
+
+---
+
+## 27. Abuse protection (`src/guard.js`)
+
+| Threat | Protection |
+|---|---|
+| Message floods / bots | Rate limits per IP (20/min), per customer (8/min, 60/hour). Over the limit gets `429`. |
+| Bot form fills | Honeypot field (`website`) must be empty. Optional Cloudflare Turnstile (free) with `TURNSTILE_SECRET`. |
+| AI cost blow-out | Daily AI call cap per business (default 2000). Over the cap, messages go to the team. |
+| Spam / junk | Spam words, link floods and repeated characters are rejected before any AI call |
+| Prompt injection ("ignore your instructions") | Flagged and logged, and the AI is told to treat it as a customer message. Bookings, payments and handovers are decided by code, so injected text can't trigger them. |
+| Fake bookings | Max 3 bookings per customer per day. Optional email verification (`require_verification`) holds online/AI bookings until the customer clicks the link, and unconfirmed ones are released after 2 hours. |
+| Payment tampering | AI can only request amounts that are on the menu (or vouchers), max $2000. Anything else is held for a person. Mock checkout is disabled in live mode. Stripe webhooks are signature-checked. |
+| Data access | API keys per app, one business per key, tenant ID on every row |
+| Long messages | Max 1500 characters for chat |
+
+**Still to add:** per-business blocklists, phone verification (SMS costs money), and IP reputation (Cloudflare does this for free once deployed behind it).
+
+---
+
+## 28. Menus, prices, FAQs, policies, billing (`src/catalog.js`)
+
+| Rulebook field | What it holds |
+|---|---|
+| `catalog` | Categories, then items: name, price or "from" price, minutes, description, benefits, options/add-ons, deposit |
+| `catalog: sample` | Sample menu for the niche (barber, beauty, spa, clinic, restaurant), marked as sample prices for demos |
+| `catalog_file: menu.csv` | Load the business's own menu (CSV: category,name,price,minutes,description, or JSON) |
+| `faqs` | Question and answer pairs |
+| `policies` | Cancellation, late fee, deposit, parking ... |
+| `billing` (clinics) | Health funds, HICAPS, Medicare (CDM/EPC), bulk billing, NDIS, DVA, WorkCover/CTP |
+
+Calendar services are built from the menu automatically, so prices, durations and the calendar always match. The chat shows **tap-to-choose buttons** for categories and items (`show_options`).
+
+---
+
+## 29. Payments (`src/payments.js`)
+
+| Feature | Detail |
+|---|---|
+| Provider | **Stripe Checkout** (no monthly fee, per-transaction fee paid by the business). Test keys (`sk_test_...`) are safe to use now. |
+| Without a key | A **mock checkout** page, so the whole flow can be tested at $0 |
+| Uses | Deposits per service (`deposit` on a menu item), prepayment, gift vouchers, fees |
+| AI | Action `pay` creates a secure link. Amounts must match the menu. |
+| Events | `payment.received` fires the rulebook (e.g. mark as booked, send a receipt) |
+| API | `POST /v1/payments` for staff screens or other apps |
+
+Open-source alternatives for later: Medusa (MIT) for full product catalogues and shops, and Lago (AGPL) for subscription billing.
+
+---
+
+## 30. Booking confirmations, cancellations, memory, conversion
+
+| Feature | Detail |
+|---|---|
+| Customer data | Name, email, phone, source, consent, preferences, booking history |
+| Verified booking | Optional. Online/AI bookings stay `pending` until the customer clicks the email link, then a confirmation with a calendar invite (`.ics`) and a manage link is sent. |
+| Confirmation email | Always includes the service, staff, time, manage/cancel link, cancellation policy and a calendar invite |
+| Cancellations | By chat ("cancel my booking"), by the email link, or by staff. Inside `cancellation_hours` it's flagged as late, and the policy/fee is explained. |
+| Rescheduling | By chat ("move my booking to Thursday 3pm"). The calendar checks it, and an email is sent. |
+| Memory | Past bookings and saved preferences ("prefers Mia") are given to the AI, e.g. "same as last time?" |
+| Conversion | Recommends the right service and why it helps, handles price and insurance questions, upsells add-ons honestly, offers specific times, and books |
+| Time understanding | chrono-node for dates, "after work / morning / afternoon / lunch" filters, and the exact requested time is checked against the calendar |
+| Staff preference | "with Kim" books Kim |
+| Clinics | Answers billing and insurance questions, recommends an assessment for symptoms, never diagnoses or advises treatment, tells emergencies to call 000 |
+| Custom events | Any event name can be sent by apps (`POST /v1/events`) and handled in the rulebook |
+
+**Open-source parts used here:** chrono-node (MIT) for natural language dates, ics (ISC) for calendar invites, Luxon (MIT) installed for timezone work, Stripe Checkout through its REST API. **Planned:** FullCalendar (MIT) for the staff screen, and Cal.com (AGPL, as a separate service) if a client wants full booking pages.
+
+**Real-model results (Workers AI):** back pain was handled by recommending the Initial assessment, answering the price and HICAPS question, offering Thursday after-work times and booking 6pm with Kim into the calendar. At the spa, it recommended remedial massage for tense shoulders, priced the hot-stones add-on correctly ($140) and created a gift-voucher payment link. A returning customer was recognised and offered a follow-up.
+
+**Known slips to improve:** it skipped the bulk-billing question once (answered the next message instead), and it once called a Thursday booking "today". Both are prompt-level issues and don't affect what gets booked.
