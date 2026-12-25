@@ -84,7 +84,7 @@ function mockReply(messages) {
   if (/\b(hours|open|close|closing|opening)\b/.test(last) && line("hours")) return j(`Our hours: ${line("hours")}.`, "none", 0.9);
   if (/\b(where|address|located|location|park)\b/.test(last) && line("address")) return j(`We're at ${line("address")}.`, "none", 0.9);
   if (/\b(phone|call|number)\b/.test(last) && line("phone")) return j(`You can call us on ${line("phone")}.`, "none", 0.9);
-  if (/\b(do you (do|offer|have)|services|treatments)\b/.test(last) && line("services")) {
+  if (/\b(do you (do|offer|have)|services|treatments)\b/.test(last) && line("services") && !/anything|available|free|morning|afternoon|today|tomorrow|\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*day\b/.test(last)) {
     const want = last.replace(/.*do you (do|offer|have)\s*/, "").replace(/\?.*/, "").trim();
     const svc = line("services").split("; ");
     const hit = want && svc.find((s) => s.toLowerCase().includes(want.split(" ")[0]));

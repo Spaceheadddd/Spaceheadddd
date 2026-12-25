@@ -10,10 +10,24 @@ agent:
   goal: answer questions and book the customer in
   facts: |
     Hours: Tue-Sat 9am-5pm. Skin fade $40, beard trim $20, kids cut $25. Walk-ins welcome but bookings preferred.
-    Free times this week: Friday 4pm, Saturday 10am, Saturday 11:30am. Address: 1 Example St, Hamilton.
+    Address: 1 Example St, Hamilton.
   actions: { none: auto, offer_times: auto, book: auto_with_limits, send_link: auto }
   min_confidence: 0.8
   handover_topics: [complaint, refund, group bookings over 5]
+booking:
+  timezone: Australia/Sydney
+  hours: { mon: closed, tue: "09:00-17:00", wed: "09:00-17:00", thu: "09:00-19:00", fri: "09:00-17:00", sat: "08:00-14:00", sun: closed }
+  services:
+    skin_fade:  { name: Skin fade, minutes: 30, price: 40 }
+    beard_trim: { name: Beard trim, minutes: 15, price: 20 }
+    kids_cut:   { name: Kids cut, minutes: 20, price: 25 }
+  staff:
+    - { id: sam, name: Sam }
+    - { id: alex, name: Alex, services: [skin_fade, kids_cut] }
+  slot_minutes: 15
+  min_notice_minutes: 0
+  ical_token: demo-calendar-token
+  closed_dates: [2026-12-25, 2026-12-26, 2027-01-01, 2027-01-26]
 states: [new, captured, chatting, booked, completed, lost]
 templates:
   booking_confirmed: { subject: "You're booked, {{name}}", body: "See you {{time}} at Demo Barber Co." }
@@ -22,5 +36,9 @@ events:
   booking.created:
     - set_state: booked
     - send: booking_confirmed
+  booking.completed:
+    - set_state: completed
+  booking.no_show:
+    - set_state: lost
   agent.handover:
     - notify: "Handover: {{topic}} from {{name}}"

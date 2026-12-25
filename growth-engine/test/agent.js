@@ -1,5 +1,6 @@
 // Agent test: simulated customers talk to the AI sales agent. Uses the offline mock AI, so it's free and repeatable.
 process.env.AI_FORCE = "mock";
+process.env.ENGINE_LOCAL_NOW = process.env.ENGINE_LOCAL_NOW || "2027-01-05T10:00";
 const assert = require("assert/strict");
 const { open } = require("../src/db");
 const { createApp } = require("../src/server");

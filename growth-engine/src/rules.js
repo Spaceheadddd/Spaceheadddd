@@ -34,6 +34,18 @@ const Rulebook = z.object({
   events: z.record(z.array(Action)),
   mode: z.enum(["test", "shadow", "live"]).default("test"),
   ai: z.object({ provider: z.string().optional(), model: z.string().optional(), key_env: z.string().optional(), fallback: z.array(z.string()).optional() }).default({}),
+  booking: z.object({
+    timezone: z.string().default("Australia/Sydney"),
+    hours: z.record(z.string()),                        // { mon: "09:00-17:00", sun: "closed" }
+    services: z.record(z.object({ name: z.string(), minutes: z.number().int().positive(), price: z.number().optional() })),
+    staff: z.array(z.object({ id: z.string(), name: z.string(), services: z.array(z.string()).optional(), hours: z.record(z.string()).optional(), away: z.array(z.string()).optional() })).min(1),
+    closed_dates: z.array(z.string()).default([]),       // public holidays, closures
+    slot_minutes: z.number().int().positive().default(15),
+    buffer_minutes: z.number().int().min(0).default(0),
+    min_notice_minutes: z.number().int().min(0).default(30),
+    walk_ins: z.boolean().default(true),
+    ical_token: z.string().optional(),
+  }).optional(),
   agent: AgentCfg.optional(),
   agents: z.record(AgentCfg).default({}),
   compliance: z.object({ consent_required: z.boolean().default(true) }).default({}),

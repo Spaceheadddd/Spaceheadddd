@@ -8,6 +8,7 @@ const { open, hash } = require("./db");
 const { loadAll } = require("./rules");
 const { createEngine, publicContact } = require("./engine");
 const { createAgent } = require("./agent");
+const { createBookings } = require("./bookings");
 const { simulate } = require("./simulate");
 const { globalMode } = require("./mode");
 
@@ -15,10 +16,11 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
   const books = loadAll(tenantsDir);
   for (const b of Object.values(books)) db.prepare("INSERT OR IGNORE INTO tenants (id, name) VALUES (?, ?)").run(b.tenant, b.name);
   const engine = createEngine(db, books);
-  const agent = createAgent(db, engine, books);
+  const bookings = createBookings(db, books, engine);
+  const agent = createAgent(db, engine, books, bookings);
   const app = new Hono();
 
-  app.onError((err, c) => err.name === "ZodError" ? c.json({ error: "invalid input", issues: err.issues }, 400) : c.json({ error: err.message }, err.status || 500));
+  app.onError((err, c) => err.name === "ZodError" ? c.json({ error: "invalid input", issues: err.issues }, 400) : c.json({ error: err.message, ...(err.alternatives ? { alternatives: err.alternatives } : {}) }, err.status || 500));
   app.get("/health", (c) => c.json({ ok: true, mode: globalMode(), tenants: Object.keys(books) }));
 
   // Admin: create an API key for a connected app (protected by ADMIN_TOKEN).
@@ -54,6 +56,13 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
   const demoHtml = require("fs").readFileSync(path.join(__dirname, "..", "public", "demo.html"), "utf8");
   app.get("/demo/:tenant", (c) => (books[c.req.param("tenant")]?.agents ? c.html(demoHtml) : c.text("No demo for this business", 404)));
   app.get("/demo-info/:tenant", (c) => { const b = books[c.req.param("tenant")]; return b ? c.json({ name: b.name, niche: b.niche }) : c.json({ error: "not found" }, 404); });
+
+  // Public online booking (website / booking page): see free times, book.
+  app.get("/b/:tenant/availability", (c) => c.json(bookings.availability(c.req.param("tenant"), c.req.query())));
+  const OnlineBook = z.object({ email: z.string().email(), name: z.string().max(120).optional(), phone: z.string().max(40).optional(), service: z.string(), start: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/), staff: z.string().optional() });
+  app.post("/b/:tenant/book", async (c) => { const b = OnlineBook.parse(await c.req.json()); return c.json(await bookings.create(c.req.param("tenant"), { contact: { email: b.email, name: b.name, phone: b.phone }, service: b.service, start: b.start, staff: b.staff, source: "online" }), 201); });
+  // Calendar feed for staff phones: /ical/<tenant>/<ical_token>.ics
+  app.get("/ical/:tenant/:token", (c) => { const b = books[c.req.param("tenant")]; if (!b?.booking?.ical_token || c.req.param("token") !== b.booking.ical_token + ".ics") return c.text("not found", 404); return c.body(bookings.ical(b.tenant), 200, { "content-type": "text/calendar" }); });
 
   // Unsubscribe link target.
   app.get("/u/:tenant/:contact", (c) => {
@@ -110,6 +119,13 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
 
   const Msg = z.object({ contact: z.object({ email: z.string().email(), name: z.string().optional() }), text: z.string().min(1).max(4000), channel: z.string().default("chat"), agent: z.string().optional() });
   app.post("/v1/messages", async (c) => c.json(await agent.handleMessage(c.get("tenant"), Msg.parse(await c.req.json()))));
+  // Bookings (staff screen, phone bookings, walk-ins, other apps, external systems)
+  const Bk = z.object({ contact: z.object({ email: z.string().email().optional(), name: z.string().optional(), phone: z.string().optional() }).default({}), service: z.string(), start: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/), staff: z.string().optional(), source: z.enum(["online", "agent", "phone", "walk_in", "manual", "external"]).default("manual"), notes: z.string().max(500).optional() });
+  app.get("/v1/availability", (c) => c.json(bookings.availability(c.get("tenant"), c.req.query())));
+  app.post("/v1/bookings", async (c) => c.json(await bookings.create(c.get("tenant"), Bk.parse(await c.req.json())), 201));
+  app.patch("/v1/bookings/:id", async (c) => c.json(await bookings.update(c.get("tenant"), c.req.param("id"), await c.req.json())));
+  app.post("/v1/walkins", async (c) => c.json(await bookings.walkIn(c.get("tenant"), await c.req.json()), 201));
+  app.get("/v1/day", (c) => c.json(bookings.daySheet(c.get("tenant"), c.req.query("date") || require("./bookings").nowLocal(books[c.get("tenant")].booking?.timezone).date)));
   app.get("/v1/agent/summary", (c) => c.json(agent.summary(c.get("tenant"))));
   app.post("/v1/agent/simulate", async (c) => {
     const { personas } = await c.req.json().catch(() => ({}));

@@ -30,6 +30,8 @@
 | 20 | Paid ads: connector and automatic campaigns |
 | 21 | Free-tier hosting plan (Cloudflare first) |
 | 22 | Agent roles and website-built demos |
+| 23 | Bookings: one calendar for every channel |
+| 24 | AI staff roster (to discuss) |
 
 ---
 
@@ -84,6 +86,7 @@ This is the full list of modules. Section 12 shows the build order.
 | M16 | **AI sales agent** | Talks to customers end to end and books them, within hard limits (Section 13) |
 | M17 | **Email operations** | Sending, warm-up, receiving, reply sorting, auto-replies (Section 16) |
 | M18 | **Monitoring** | Dashboard, daily summary, approvals, spot checks, kill switch (Section 18) |
+| M21 | **Bookings** | One calendar: online, AI agent, phone, walk-ins, manual and external, with no double-booking (Section 23) |
 | M20 | **Website-built demos** | Builds each business's own receptionist from its public website, with a demo chat page (Section 22) |
 | M19 | **Subscription bridge** | Lets clients use their ChatGPT or Claude plan through connectors (Section 15) |
 
@@ -574,3 +577,51 @@ Messages pick an agent with `"agent": "receptionist"`. The default is the first 
 The gaps are handled safely: the receptionist hands over instead of guessing. A real AI tidying step (Workers AI) would clean up mixed and messy pages.
 
 **Rules:** demos stay private (we share the link only with that business), carry the "not affiliated" note, use public facts only, and are deleted if the business asks.
+
+---
+
+## 23. Bookings: one calendar for every channel
+
+Every way a customer can book writes to the **same calendar**, so nothing double-books.
+
+| Channel | How it books | Source tag |
+|---|---|---|
+| Online booking page | `GET /b/:tenant/availability`, `POST /b/:tenant/book` | `online` |
+| AI receptionist | Sees real free times, books into the calendar, offers real alternatives if a time is taken | `agent` |
+| Phone (staff types it in) | `POST /v1/bookings` | `phone` |
+| Walk-in | `POST /v1/walkins`: seated now if someone is free, otherwise waiting list with position and estimated time | `walk_in` |
+| Staff screen / manual | `POST /v1/bookings`, `PATCH /v1/bookings/:id` | `manual` |
+| Other apps / external systems | Same API with an API key | `external` |
+
+| Feature | Detail |
+|---|---|
+| Rulebook setup | `booking:` with timezone, hours per day, services (minutes, price), staff (skills, own hours, days away), slot size, buffer, minimum notice, closed dates |
+| No double-booking | Overlap check per staff member. A conflict returns `409` with nearby free times. |
+| Staff skills | Only staff who do a service can be booked for it |
+| Holidays and leave | `closed_dates` for the business, `away` per staff member |
+| Statuses | booked, arrived, in_progress, completed, no_show, cancelled, waiting |
+| Automatic follow-ups | `booking.created`, `booking.completed`, `booking.no_show` and `booking.cancelled` fire rulebook events (confirmation, thank-you, review request, recall, no-show handling) |
+| Walk-in queue | When a booking finishes, is cancelled or is a no-show, the next waiting walk-in is seated automatically |
+| Rescheduling | Moves the booking only if the new time is free, otherwise keeps the old one |
+| Day sheet | `GET /v1/day?date=` shows all bookings from all channels plus the waiting list |
+| Staff phones | iCal feed `/ical/:tenant/<token>.ics` to subscribe in Google, Apple or Outlook calendars |
+
+**Businesses that already use a booking tool** (Fresha, Timely, Cliniko, OpenTable and so on): to begin with, the receptionist sends customers to that tool's link (Section 22). Later we sync: import the tool's calendar feed to block busy times, or use its API where it has one. Cal.com (https://github.com/calcom/cal.com, AGPL, run as a separate service) is an option for clients who want a full booking page.
+
+**Tested (test/bookings.js, 11 checks):** availability across staff, online and phone bookings landing with different barbers, a third booking refused with alternatives, staff skills, closed days, walk-ins (2 seated, 1 waiting, then seated automatically), rescheduling, no-show events, AI bookings into the same calendar with real alternatives when full, a day sheet showing every channel, and the iCal feed.
+
+---
+
+## 24. AI staff roster (to discuss)
+
+These are the planned agent roles. Each one becomes a preset (Section 22.1) and can be offered per client.
+
+| Role | Main job |
+|---|---|
+| Receptionist / booking | Answers, books, reschedules (built) |
+| Sales | Converts enquiries (built, example) |
+| Support | Solves problems or hands over (built, preset) |
+| Blog writer | Local articles and pages for search traffic (drafts, a person approves) |
+| Marketing | Campaigns, bursts, social drafts, ad drafts |
+| Business advisor | Reads reports and suggests changes (prices, quiet times, offers) |
+| Others from your app | Plug in through the API |

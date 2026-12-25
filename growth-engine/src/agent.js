@@ -26,7 +26,7 @@ function parse(text) {
   return null;
 }
 
-function createAgent(db, engine, books) {
+function createAgent(db, engine, books, bookings) {
   const logMsg = db.prepare("INSERT INTO messages (tenant_id, contact_id, channel, to_addr, subject, body, status, direction) VALUES (?,?,?,?,?,?,?,?)");
   const history = db.prepare("SELECT direction, body FROM messages WHERE contact_id = ? AND channel = 'chat' ORDER BY id DESC LIMIT 20");
   const log = db.prepare("INSERT INTO agent_log (tenant_id, contact_id, inbound, reply, action, confidence, decision, reason, provider, agent) VALUES (?,?,?,?,?,?,?,?,?,?)");
@@ -56,7 +56,17 @@ function createAgent(db, engine, books) {
 
     let out, provider;
     try {
-      const r = await complete(db, tenantId, book.ai, [{ role: "system", content: systemPrompt(book, cfg, contact) },
+      // Live calendar: give the agent real free times instead of anything typed into the facts.
+      let live = cfg;
+      if (book.booking && bookings) {
+        const asked = bookings.dayFromText(tenantId, text);
+        let slots = asked ? bookings.nextFree(tenantId, null, 1, 4, { date: asked }) : [];
+        if (!slots.length) slots = bookings.nextFree(tenantId, null, 7, 6);
+        const free = slots.map((s) => new Date(s.start + ":00").toLocaleString("en-AU", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).replace(/\./g, "").replace(/,/g, ""));
+        const svc = Object.values(book.booking.services).map((s) => `${s.name} (${s.minutes} min${s.price ? `, $${s.price}` : ""})`).join("; ");
+        live = { ...cfg, facts: `Free times${asked && slots[0]?.start.startsWith(asked) ? " that day" : " this week"}: ${free.join(", ") || "none - offer to take a booking request"}\nServices: ${svc}\n${cfg.facts}` };
+      }
+      const r = await complete(db, tenantId, book.ai, [{ role: "system", content: systemPrompt(book, live, contact) },
         ...turns.map((t) => ({ role: t.direction === "in" ? "user" : "assistant", content: t.body }))], "agent");
       provider = r.provider; out = parse(r.text);
     } catch (e) {
@@ -85,6 +95,22 @@ function createAgent(db, engine, books) {
     // Code rule: never confirm a booking unless the customer actually gave a day or time.
     if (action === "book" && !/\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b|\d{1,2}(:\d{2})?\s?(am|pm)|tomorrow|today|tonight/i.test(turns.filter((t) => t.direction === "in").map((t) => t.body).join(" ")))
       return finish("held_for_approval", reply, action, out.confidence, "booking without a day/time from the customer", provider);
+    if (action === "book" && book.booking && bookings) {
+      // Real calendar booking. If the time is taken, offer real alternatives instead.
+      const convo = turns.filter((t) => t.direction === "in").map((t) => t.body).join(" ");
+      const when = bookings.parseWhen(tenantId, out.time || text) || bookings.parseWhen(tenantId, convo);
+      const svcs = book.booking.services;
+      const svcId = Object.keys(svcs).find((k) => new RegExp(svcs[k].name.split(" ")[0], "i").test(convo + " " + (out.service || ""))) || Object.keys(svcs)[0];
+      if (!when) return finish("held_for_approval", reply, action, out.confidence, "could not work out the booking time", provider);
+      try {
+        const b = await bookings.create(tenantId, { contact: { email: contact.email, name: contact.name }, service: svcId, start: `${when.date}T${when.time}`, source: "agent" });
+        return finish("sent", `You're booked: ${b.service} with ${b.staff}, ${new Date(b.start + ":00").toLocaleString("en-AU", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })}. You'll get a confirmation shortly.`, action, out.confidence, "booked in calendar", provider, { booking_id: b.id });
+      } catch (e) {
+        if (e.status !== 409) throw e;
+        const alt = (e.alternatives || []).map((s) => s.slice(11)).join(", ");
+        return finish("sent", alt ? `Sorry, that time's taken. I can do ${alt} that day. Which suits?` : "Sorry, that day is fully booked. Would another day work?", "offer_times", out.confidence, "requested time not free", provider);
+      }
+    }
     if (action === "book") await engine.handleEvent(tenantId, { type: "booking.created", contact: { email: contact.email }, data: { time: out.time || "", via: "agent" } });
     return finish("sent", reply, action, out.confidence, `level ${level}`, provider);
   }
