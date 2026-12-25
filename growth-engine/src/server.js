@@ -129,10 +129,16 @@ ${publicTenants().map((b) => `<div style="background:#fff;border:1px solid #e3e7
   app.get("/demo-info/:tenant", (c) => { const b = books[c.req.param("tenant")]; return b ? c.json({ name: b.name, niche: b.niche, from_website: !!b.private_demo, tagline: b.about?.tagline || null }) : c.json({ error: "not found" }, 404); });
 
   // Public online booking (website / booking page): see free times, book.
+  // Plain booking form (no AI). Always open, including for customers whose chat is suspended.
+  app.get("/book/:tenant", (c) => { const b = books[c.req.param("tenant")]; if (!b?.booking) return c.text("not found", 404); return c.html(require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "book.html"), "utf8")); });
+  app.get("/b/:tenant/services", (c) => { const b = books[c.req.param("tenant")]; if (!b?.booking) return c.json({ error: "not found" }, 404);
+    return c.json({ name: b.name, today: require("./bookings").nowLocal(b.booking.timezone).date, services: Object.entries(b.booking.services).map(([id, s]) => ({ id, name: s.name, minutes: s.minutes, price: s.price })) }); });
   app.get("/b/:tenant/availability", (c) => c.json(bookings.availability(c.req.param("tenant"), c.req.query())));
   const OnlineBook = z.object({ email: z.string().email(), name: z.string().max(120).optional(), phone: z.string().max(40).optional(), service: z.string(), start: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/), staff: z.string().optional() });
   app.post("/b/:tenant/book", async (c) => { const b = OnlineBook.parse(await c.req.json());
-    const chk = await checkEmail(b.email); if (!chk.ok) return c.json({ error: chk.message, reason: chk.reason, suggestion: chk.suggestion }, 422); return c.json(await bookings.create(c.req.param("tenant"), { contact: { email: b.email, name: b.name, phone: b.phone }, service: b.service, start: b.start, staff: b.staff, source: "online" }), 201); });
+    const chk = await checkEmail(b.email); if (!chk.ok) return c.json({ error: chk.message, reason: chk.reason, suggestion: chk.suggestion }, 422); const kd = JSON.parse(db.prepare("SELECT data FROM contacts WHERE tenant_id = ? AND email = ?").get(c.req.param("tenant"), b.email.toLowerCase())?.data || "{}");
+    const flagged = (kd.abuse || []).length || (kd.suspensions || []).length || agent.ipSuspended(c.req.param("tenant"), ipOf(c));
+    return c.json(await bookings.create(c.req.param("tenant"), { ...(flagged ? { notes: "Flag: was rude in chat recently, see chat history" } : {}), contact: { email: b.email, name: b.name, phone: b.phone }, service: b.service, start: b.start, staff: b.staff, source: "online" }), 201); });
   // Calendar feed for staff phones: /ical/<tenant>/<ical_token>.ics
   app.get("/ical/:tenant/:token", (c) => { const b = books[c.req.param("tenant")]; if (!b?.booking?.ical_token || c.req.param("token") !== b.booking.ical_token + ".ics") return c.text("not found", 404); return c.body(bookings.ical(b.tenant), 200, { "content-type": "text/calendar" }); });
 
@@ -282,7 +288,7 @@ ${publicTenants().map((b) => `<div style="background:#fff;border:1px solid #e3e7
   app.post("/v1/tasks/:id/complete", async (c) => {
     const t = own(c), result = await c.req.json().catch(() => ({}));
     // Staff decisions that change data.
-    if (t.type === "contact.review" && result.choice === "lift_suspension") { const k = db.prepare("SELECT data FROM contacts WHERE id = ? AND tenant_id = ?").get(t.payload.contact_id, c.get("tenant")); if (k) { const d = JSON.parse(k.data || "{}"); delete d.abuse_paused_until; d.abuse = []; db.prepare("UPDATE contacts SET data = ? WHERE id = ?").run(JSON.stringify(d), t.payload.contact_id); } }
+    if (t.type === "contact.review" && result.choice === "lift_suspension") { const k = db.prepare("SELECT data FROM contacts WHERE id = ? AND tenant_id = ?").get(t.payload.contact_id, c.get("tenant")); if (k) { const d = JSON.parse(k.data || "{}"); delete d.abuse_paused_until; d.abuse = []; db.prepare("DELETE FROM abuse_ips WHERE tenant_id = ?").run(c.get("tenant")); db.prepare("UPDATE contacts SET data = ? WHERE id = ?").run(JSON.stringify(d), t.payload.contact_id); } }
     if (t.type === "attendance.check" && ["completed", "no_show"].includes(result.choice)) await bookings.update(c.get("tenant"), t.payload.booking_id, { status: result.choice });
     return c.json(tasks.complete(t.id, result, { by: c.get("actor") }));
   });

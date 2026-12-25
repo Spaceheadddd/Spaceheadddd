@@ -118,6 +118,9 @@ const fmtShort = (s) => new Date(s + ":00").toLocaleString("en-AU", { weekday: "
 
 let _tasks = null; const taskQueue = () => _tasks;
 function createAgent(db, engine, books, bookings, payments) {
+  // Suspensions also follow the device/network (IP), so a new email doesn't get around them.
+  db.exec("CREATE TABLE IF NOT EXISTS abuse_ips (tenant_id TEXT, ip TEXT, until INTEGER, PRIMARY KEY (tenant_id, ip))");
+  const ipSuspended = (tenant, ip) => !!ip && (db.prepare("SELECT until FROM abuse_ips WHERE tenant_id = ? AND ip = ?").get(tenant, ip)?.until || 0) > Date.now();
   const logMsg = db.prepare("INSERT INTO messages (tenant_id, contact_id, channel, to_addr, subject, body, status, direction) VALUES (?,?,?,?,?,?,?,?)");
   const history = db.prepare("SELECT direction, body FROM messages WHERE contact_id = ? AND channel = 'chat' ORDER BY id DESC LIMIT 60");
   const log = db.prepare("INSERT INTO agent_log (tenant_id, contact_id, inbound, reply, action, confidence, decision, reason, provider, agent) VALUES (?,?,?,?,?,?,?,?,?,?)");
@@ -189,10 +192,10 @@ function createAgent(db, engine, books, bookings, payments) {
 
     // Repeated abuse: the chat is paused for a while and staff are told. No AI is called while paused.
     const cdata = () => JSON.parse(contact.data || "{}");
-    const until = cdata().abuse_paused_until || 0;
+    const until = Math.max(cdata().abuse_paused_until || 0, ip ? db.prepare("SELECT until FROM abuse_ips WHERE tenant_id = ? AND ip = ?").get(tenantId, ip)?.until || 0 : 0);
     if (until > Date.now()) {
       const long = until - Date.now() > 3 * 3600e3;
-      return finish("sent", long ? `This chat is unavailable until ${new Date(until).toLocaleString("en-AU", { timeZone: book.booking?.timezone || "Australia/Sydney", weekday: "long", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}. If it's urgent, please contact ${book.name} directly.` : "I'll leave it there for now. Feel free to message again later if you need anything.", "none", 1, "chat suspended after abuse", null);
+      return finish("sent", long ? `This chat is unavailable until ${new Date(until).toLocaleString("en-AU", { timeZone: book.booking?.timezone || "Australia/Sydney", weekday: "long", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}. You can still book online at ${process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || ""}/book/${tenantId}, or contact ${book.name} directly.` : "I'll leave it there for now. Feel free to message again later if you need anything.", "none", 1, "chat suspended after abuse", null);
     }
 
     // Context: live calendar, menu, memory.
@@ -242,6 +245,7 @@ function createAgent(db, engine, books, bookings, payments) {
         const steps = (book.limits?.abuse_suspend_minutes || [30, 1440, 10080]).map((m) => m * 60e3);
         pauseMs = out.threat === true ? steps[steps.length - 1] : steps[Math.min(d.suspensions.length, steps.length - 1)];
         d.suspensions.push(Date.now()); d.abuse = []; d.abuse_paused_until = Date.now() + pauseMs;
+        if (ip) db.prepare("INSERT INTO abuse_ips (tenant_id, ip, until) VALUES (?,?,?) ON CONFLICT(tenant_id, ip) DO UPDATE SET until = excluded.until").run(tenantId, ip, Date.now() + pauseMs);
       }
       db.prepare("UPDATE contacts SET data = ? WHERE id = ?").run(JSON.stringify(d), contact.id); contact.data = JSON.stringify(d);
       const tq = taskQueue();
@@ -430,6 +434,6 @@ function createAgent(db, engine, books, bookings, payments) {
       spot_check: one("SELECT inbound, reply, action FROM agent_log WHERE tenant_id = ? AND decision = 'sent' ORDER BY RANDOM() LIMIT 3"),
     };
   }
-  return { handleMessage, summary, setTasks: (q) => { _tasks = q; } };
+  return { handleMessage, summary, ipSuspended, setTasks: (q) => { _tasks = q; } };
 }
 module.exports = { createAgent };

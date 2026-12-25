@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Book online</title>
+<style>body{font-family:system-ui,sans-serif;max-width:440px;margin:0 auto;padding:16px;color:#1d2733}h2{margin:.2em 0}label{display:block;margin:12px 0 4px;font-weight:600;font-size:14px}
+input,select{width:100%;box-sizing:border-box;padding:10px;border:1px solid #c9d1dc;border-radius:8px;font-size:16px}.slots{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.slots button{padding:8px 10px;border:1px solid #c9d1dc;background:#fff;border-radius:8px;font-size:15px}.slots button.on{background:#1f5f8b;color:#fff;border-color:#1f5f8b}
+.go{margin-top:16px;width:100%;padding:12px;background:#1f5f8b;color:#fff;border:0;border-radius:8px;font-size:16px}.msg{margin-top:12px;padding:10px;border-radius:8px;background:#eef1f5}.note{font-size:13px;color:#5b6675}</style></head>
+<body><h2 id="title">Book online</h2><p class="note">Pick a service and time. Test mode: no real emails or payments.</p>
+<label>Service</label><select id="svc"></select>
+<label>Day</label><input id="day" type="date">
+<div class="slots" id="slots"></div>
+<label>Name</label><input id="name" autocomplete="name">
+<label>Email</label><input id="email" type="email" autocomplete="email" autocapitalize="none">
+<label>Mobile</label><input id="phone" type="tel" autocomplete="tel">
+<button class="go" id="go">Book</button><div id="out"></div>
+<script>
+const t = location.pathname.split("/").pop(); let pick = null; const $ = (id) => document.getElementById(id);
+fetch(`/b/${t}/services`).then(r => r.json()).then(s => { $("title").textContent = "Book online: " + s.name; for (const v of s.services) { const o = document.createElement("option"); o.value = v.id; o.textContent = `${v.name} (${v.minutes} min${v.price ? ", $" + v.price : ""})`; $("svc").appendChild(o); } $("day").value = s.today; load(); });
+async function load() { pick = null; $("slots").innerHTML = "Loading...";
+  const s = await fetch(`/b/${t}/availability?date=${$("day").value}&service=${$("svc").value}`).then(r => r.json()).catch(() => []);
+  const seen = new Set(); $("slots").innerHTML = Array.isArray(s) && s.length ? "" : "No free times that day.";
+  for (const x of s || []) { if (seen.has(x.start)) continue; seen.add(x.start); const b = document.createElement("button"); b.textContent = x.start.slice(11); b.onclick = () => { pick = x.start; document.querySelectorAll(".slots button").forEach(e => e.classList.remove("on")); b.classList.add("on"); }; $("slots").appendChild(b); } }
+$("svc").onchange = load; $("day").onchange = load;
+$("go").onclick = async () => { if (!pick) return show("Pick a time first."); if (!$("email").value) return show("Please add your email.");
+  const r = await fetch(`/b/${t}/book`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ service: $("svc").value, start: pick, name: $("name").value, email: $("email").value.trim(), phone: $("phone").value }) });
+  const j = await r.json(); show(r.ok ? `Requested ${j.start?.replace("T", " ")}. Check your email to confirm.` : (j.error || "Something went wrong") + (j.suggestion ? ` Did you mean ${j.suggestion}?` : "")); };
+const show = (m) => { $("out").innerHTML = ""; const d = document.createElement("div"); d.className = "msg"; d.textContent = m; $("out").appendChild(d); };
+</script></body></html>
