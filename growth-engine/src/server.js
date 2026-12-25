@@ -122,12 +122,12 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
   });
 
   // Public chat endpoint for the website widget (tenant in URL). The agent replies within its limits.
-  const Chat = z.object({ email: z.string().email(), name: z.string().max(120).optional(), phone: z.string().max(40).optional(), text: z.string().min(1).max(2000), agent: z.string().optional(), human_token: z.string().optional(), website: z.string().max(0).optional() /* honeypot: bots fill it */ });
+  const Chat = z.object({ context: z.string().max(1000).optional(), email: z.string().email(), name: z.string().max(120).optional(), phone: z.string().max(40).optional(), text: z.string().min(1).max(2000), agent: z.string().optional(), human_token: z.string().optional(), website: z.string().max(0).optional() /* honeypot: bots fill it */ });
   app.post("/c/:tenant", async (c) => {
     const m = Chat.parse(await c.req.json());
     const chk = await checkEmail(m.email);
     if (!chk.ok) return c.json({ reply: chk.message, decision: "check_email", suggestion: chk.suggestion });
-    const r = await agent.handleMessage(c.req.param("tenant"), { contact: { email: m.email, name: m.name, phone: m.phone }, text: m.text, agent: m.agent, ip: ipOf(c), human_token: m.human_token });
+    const r = await agent.handleMessage(c.req.param("tenant"), { contact: { email: m.email, name: m.name, phone: m.phone }, text: m.text, agent: m.agent, ip: ipOf(c), human_token: m.human_token, site_context: m.context });
     return c.json({ reply: r.reply || "Thanks, a team member will get back to you shortly.", decision: r.decision, options: r.options, payment_url: r.payment_url, forms: r.forms });
   });
 
@@ -163,11 +163,11 @@ ${publicTenants().map((b) => `<div style="background:#fff;border:1px solid #e3e7
   app.get("/site/:tenant", (c) => { const b = books[c.req.param("tenant")]; if (!b?.agents || b.private_demo) return c.text("not found", 404);
     const svc = Object.values(b.booking?.services || {}).slice(0, 4).map((s) => `<li>${H(s.name)}${s.price ? ` - $${s.price}` : ""}</li>`).join("");
     return c.html(`<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>${H(b.name)}</title><style>body{font:17px/1.6 system-ui;margin:0;color:#222}header{background:#24313f;color:#fff;padding:28px 20px}main{max-width:720px;margin:auto;padding:20px}.tag{background:#fff3c4;padding:8px 12px;font-size:13px}</style>
-<div class=tag>Sample website to show the chat widget. Test mode.</div><header><b>${H(b.name)}</b></header><main><h1>${H(c.req.query("page") || "Our services")}</h1><p>${H(b.about?.what || "Welcome.")}</p><ul>${svc}</ul>${"<p>" + H(b.about?.why || "") + "</p>"}${"<p style='color:#999'>More about us below.</p>".repeat(1)}<div style="height:1400px"></div></main>
+<div class=tag>Sample website to show the chat widget. Test mode.</div><header><b>${H(b.name)}</b></header><main><h1>${H(c.req.query("page") || "Our services")}</h1><p>${H(b.about?.what || "Welcome.")}</p><ul>${svc}</ul>${"<p>" + H(b.about?.why || "") + "</p>"}${"<p style='color:#999'>More about us below.</p>".repeat(1)}<div style="height:500px"></div><h2>Knee and running injuries</h2><p>Clicking, aching or swelling knees, shin splints and runner's knee.</p><div style="height:500px"></div><h2>Pricing and health funds</h2><p>See our fees and how health fund claims work.</p><div style="height:500px"></div><h2>Meet the team</h2><p>${H(b.about?.team || "")}</p><div style="height:600px"></div></main>
 <script src="/widget.js" data-business="${H(b.tenant)}" async></script>`); });
   app.get("/widget.js", (c) => c.body(require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "widget.js"), "utf8"), 200, { "content-type": "application/javascript; charset=utf-8", "cache-control": "public, max-age=300", "access-control-allow-origin": "*" }));
   app.get("/demo/:tenant", (c) => (books[c.req.param("tenant")]?.agents ? c.html(demoHtml) : c.text("No demo for this business", 404)));
-  app.get("/demo-info/:tenant", (c) => { const b = books[c.req.param("tenant")]; return b ? c.json({ open_now: openNow(b), name: b.name, niche: b.niche, from_website: !!b.private_demo, tagline: b.about?.tagline || null }) : c.json({ error: "not found" }, 404); });
+  app.get("/demo-info/:tenant", (c) => { const b = books[c.req.param("tenant")]; return b ? c.json({ colour: b.widget?.colour || null, brand: { name: process.env.BRAND_NAME || "Growth Engine", url: process.env.BRAND_URL || null }, open_now: openNow(b), name: b.name, niche: b.niche, from_website: !!b.private_demo, tagline: b.about?.tagline || null }) : c.json({ error: "not found" }, 404); });
 
   // Public online booking (website / booking page): see free times, book.
   // Plain booking form (no AI). Always open, including for customers whose chat is suspended.

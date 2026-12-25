@@ -34,7 +34,7 @@ const SITE = {
   const base = `http://127.0.0.1:${srv.address().port}`;
   const ask = async (text) => (await (await fetch(`${base}/c/${r.slug}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "v@demo.invalid", text }) })).json());
 
-  assert.match((await (await fetch(`${base}/demo/${r.slug}`)).text()), /AI receptionist demo/);
+  assert.match((await (await fetch(`${base}/demo/${r.slug}`)).text()), /AI receptionist/);
   ok("demo page served at /demo/" + r.slug);
 
   const qa = [

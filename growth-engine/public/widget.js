@@ -21,6 +21,25 @@
   document.head.appendChild(css);
 
   let panel, teaser, greeting = null;
+
+  // What the visitor looks at on this site, this visit only (no cookies, nothing across other sites): pages, sections read, time.
+  const trail = JSON.parse(sessionStorage.getItem(key("trail")) || '{"pages":[],"sections":[],"start":0}');
+  if (!trail.start) trail.start = Date.now();
+  const save = () => { sessionStorage.setItem(key("trail"), JSON.stringify(trail)); panel?.contentWindow?.postMessage({ ge_context: summary() }, base); };
+  const page = (document.querySelector("h1")?.textContent || document.title || location.pathname).trim().replace(/\s+/g, " ").slice(0, 80);
+  if (trail.pages[trail.pages.length - 1] !== page) trail.pages.push(page); trail.pages = trail.pages.slice(-8);
+  const seen = new Map();
+  const io = "IntersectionObserver" in window ? new IntersectionObserver((es) => es.forEach((e) => {
+    const name = e.target.textContent.trim().replace(/\s+/g, " ").slice(0, 60);
+    if (e.isIntersecting) seen.set(name, Date.now());
+    else if (seen.has(name)) { if (Date.now() - seen.get(name) > 2500 && !trail.sections.includes(name)) { trail.sections.push(name); trail.sections = trail.sections.slice(-12); save(); } seen.delete(name); }
+  }), { threshold: 0.6 }) : null;
+  document.querySelectorAll("h2, h3, [data-section]").forEach((el) => io?.observe(el));
+  function summary() {
+    const mins = Math.max(1, Math.round((Date.now() - trail.start) / 60000));
+    return `Pages this visit: ${trail.pages.join(" > ")}. ${trail.sections.length ? `Sections they read: ${trail.sections.join("; ")}. ` : ""}On the site about ${mins} min. ${document.referrer && !document.referrer.startsWith(location.origin) ? `Came from ${new URL(document.referrer).hostname}.` : ""}`.slice(0, 900);
+  }
+  save();
   const bubble = document.createElement("button");
   bubble.className = "ge-b"; bubble.setAttribute("aria-label", "Chat with us"); bubble.textContent = "\u2709";
   document.body.appendChild(bubble);
@@ -41,6 +60,7 @@
     panel.className = "ge-p"; panel.title = "Chat";
     panel.src = `${base}/demo/${encodeURIComponent(biz)}?embed=1${greeting ? "&greet=" + encodeURIComponent(greeting) : ""}&page=${encodeURIComponent(location.pathname)}`;
     document.body.appendChild(panel);
+    panel.addEventListener("load", () => panel.contentWindow.postMessage({ ge_context: summary() }, base));
     sessionStorage.setItem(key("opened"), "1");
   }
   bubble.onclick = open;

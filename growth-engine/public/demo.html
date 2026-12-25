@@ -1,33 +1,47 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Receptionist demo</title>
 <style>
- body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f4f6f9;color:#1d2733;display:flex;justify-content:center}
- .wrap{width:100%;max-width:440px;min-height:100vh;display:flex;flex-direction:column;background:#fff;box-shadow:0 0 0 1px #e3e7ee}
- header{padding:16px 18px;background:#1f3a5f;color:#fff}
- header h1{font-size:17px;margin:0}
- header p{margin:4px 0 0;font-size:12px;opacity:.8}
- .note{font-size:11px;color:#5e6468;background:#fff8e1;padding:8px 18px;border-bottom:1px solid #f0e3b5}
- #log{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:8px}
- .m{max-width:82%;padding:9px 12px;border-radius:14px;font-size:14px;line-height:1.4;white-space:pre-wrap}
- .me{align-self:flex-end;background:#1f5f8b;color:#fff;border-bottom-right-radius:4px}
- .ai{align-self:flex-start;background:#eef1f5;border-bottom-left-radius:4px}
+ :root{--brand:#1f5f8b;--brand2:#163f5e;--ink:#17212b;--mut:#6b7684;--line:#e6eaf0;--bg:#f5f7fa}
+ *{box-sizing:border-box}
+ body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink);display:flex;justify-content:center}
+ .wrap{width:100%;max-width:440px;height:100vh;height:100dvh;display:flex;flex-direction:column;background:#fff;box-shadow:0 0 0 1px var(--line)}
+ header{display:flex;align-items:center;gap:12px;padding:14px 16px;background:linear-gradient(135deg,var(--brand),var(--brand2));color:#fff}
+ .av{width:42px;height:42px;border-radius:50%;background:rgba(255,255,255,.18);display:grid;place-items:center;font-weight:700;font-size:18px;position:relative;flex:none}
+ .av:after{content:"";position:absolute;right:1px;bottom:1px;width:10px;height:10px;border-radius:50%;background:#3ddc84;border:2px solid var(--brand)}
+ header h1{font-size:16px;margin:0;font-weight:650;letter-spacing:.1px}
+ header p{margin:2px 0 0;font-size:12px;opacity:.85}
+ .note{font-size:11px;color:#6a5a1e;background:#fff8e1;padding:7px 16px;border-bottom:1px solid #f0e3b5}
+ #log{flex:1;overflow:auto;padding:16px 14px;display:flex;flex-direction:column;gap:10px;background:linear-gradient(#fafbfc,#fff)}
+ .m{max-width:84%;padding:10px 13px;border-radius:18px;font-size:14.5px;line-height:1.45;white-space:pre-wrap;word-wrap:break-word;animation:pop .18s ease}
+ .me{align-self:flex-end;background:var(--brand);color:#fff;border-bottom-right-radius:6px}
+ .ai{align-self:flex-start;background:#f0f3f7;border-bottom-left-radius:6px}
+ .m a{color:inherit}
+ @keyframes pop{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
  .tag{align-self:flex-start;font-size:11px;color:#8a6100}
- .chips{display:flex;flex-wrap:wrap;gap:6px;padding:0 16px 8px}
- .chips button{border:1px solid #c9d3df;background:#fff;border-radius:999px;padding:6px 10px;font-size:12px;cursor:pointer}
- form{display:flex;gap:8px;padding:12px;border-top:1px solid #e3e7ee}
- input{flex:1;padding:10px 12px;border:1px solid #c9d3df;border-radius:10px;font-size:14px}
- form button{background:#1f3a5f;color:#fff;border:0;border-radius:10px;padding:0 16px;font-size:14px}
-.typing{display:inline-flex;gap:4px;padding:12px 14px}.typing span{width:7px;height:7px;border-radius:50%;background:#8a94a6;animation:tp 1.2s infinite}.typing span:nth-child(2){animation-delay:.2s}.typing span:nth-child(3){animation-delay:.4s}@keyframes tp{0%,60%,100%{opacity:.3;transform:translateY(0)}30%{opacity:1;transform:translateY(-3px)}}
-.form{display:flex;flex-direction:column;gap:6px;min-width:250px}.form input,.form select,.form textarea{padding:8px;border:1px solid #c9d1dc;border-radius:8px;font:inherit;font-size:15px}
-.slots{display:flex;flex-wrap:wrap;gap:5px}.slots button{padding:6px 8px;border:1px solid #c9d1dc;background:#fff;border-radius:8px}.slots button.on{background:#1f5f8b;color:#fff}
-.fgo{padding:9px;background:#1f5f8b;color:#fff;border:0;border-radius:8px;font-size:15px}.fmsg{font-size:13px;color:#a33}.fbar{display:flex;gap:6px;flex-wrap:wrap}.fbar button{padding:8px 10px;border:1px solid #1f5f8b;color:#1f5f8b;background:#fff;border-radius:16px}
-.embed .note{display:none}.ge-x{position:fixed;top:8px;right:10px;z-index:5;border:0;background:rgba(255,255,255,.2);color:#fff;font-size:22px;width:34px;height:34px;border-radius:50%;cursor:pointer}
+ .chips{display:flex;gap:6px;padding:4px 14px 10px;overflow-x:auto;scrollbar-width:none}
+ .chips::-webkit-scrollbar{display:none}
+ .chips button{flex:none;border:1px solid var(--line);background:#fff;color:var(--brand);border-radius:999px;padding:7px 12px;font-size:13px;cursor:pointer;font-weight:550}
+ .chips button:hover{border-color:var(--brand)}
+ form{display:flex;gap:8px;align-items:center;padding:10px 12px;border-top:1px solid var(--line);background:#fff}
+ input#t{flex:1;padding:12px 14px;border:1px solid var(--line);border-radius:999px;font-size:15px;outline:none;background:var(--bg)}
+ input#t:focus{border-color:var(--brand);background:#fff}
+ form button{width:44px;height:44px;flex:none;background:var(--brand);color:#fff;border:0;border-radius:50%;font-size:18px;cursor:pointer;display:grid;place-items:center}
+ .pw{text-align:center;font-size:11px;color:var(--mut);padding:0 0 8px;background:#fff}
+ .pw a{color:var(--mut);text-decoration:none;font-weight:600}
+ .typing{display:inline-flex;gap:4px;padding:13px 15px}.typing span{width:7px;height:7px;border-radius:50%;background:#8a94a6;animation:tp 1.2s infinite}.typing span:nth-child(2){animation-delay:.2s}.typing span:nth-child(3){animation-delay:.4s}@keyframes tp{0%,60%,100%{opacity:.3;transform:translateY(0)}30%{opacity:1;transform:translateY(-3px)}}
+ .form{display:flex;flex-direction:column;gap:7px;min-width:260px;background:#fff;border:1px solid var(--line)}.form input,.form select,.form textarea{padding:9px 10px;border:1px solid var(--line);border-radius:10px;font:inherit;font-size:15px}
+ .slots{display:flex;flex-wrap:wrap;gap:6px}.slots button{padding:7px 10px;border:1px solid var(--line);background:#fff;border-radius:10px;cursor:pointer}.slots button.on{background:var(--brand);color:#fff;border-color:var(--brand)}
+ .fgo{padding:10px;background:var(--brand);color:#fff;border:0;border-radius:10px;font-size:15px;font-weight:600;cursor:pointer}.fmsg{font-size:13px;color:#a33}
+ .fbar{display:flex;gap:6px;flex-wrap:wrap;background:none;padding:0}.fbar button{padding:9px 13px;border:1px solid var(--brand);color:var(--brand);background:#fff;border-radius:999px;font-weight:600;cursor:pointer}
+ .embed .note{display:none}.embed .wrap{max-width:none;box-shadow:none}
+ .ge-x{margin-left:auto;border:0;background:rgba(255,255,255,.18);color:#fff;font-size:20px;width:34px;height:34px;border-radius:50%;cursor:pointer;flex:none}
 </style></head><body><div class="wrap">
-<header><h1 id="title">Receptionist</h1><p>AI receptionist demo, available 24/7</p></header>
+<header id="hd"><div class="av" id="av">A</div><div><h1 id="title">Receptionist</h1><p id="sub">AI receptionist &middot; replies in seconds, 24/7</p></div></header>
 <div class="note" id="note">Sample business for testing. Test mode: no real emails, texts or payments.</div>
 <div id="log"></div>
 <div class="chips" id="chips"></div>
-<form id="f"><input id="t" placeholder="Ask about hours, prices, booking..." autocomplete="off"><button>Send</button></form>
+<form id="f"><input id="t" placeholder="Type a message..." autocomplete="off" enterkeyhint="send"><button aria-label="Send">&#10148;</button></form>
+<div class="pw" id="pw"></div>
 </div><script>
 const tenant = location.pathname.split("/").pop(), email = localStorage.getItem("ge_visitor") || (() => { const e = "visitor-" + Math.random().toString(36).slice(2) + "@demo.invalid"; localStorage.setItem("ge_visitor", e); return e; })();
 const log = document.getElementById("log");
@@ -39,17 +53,23 @@ const Q = new URLSearchParams(location.search), EMBED = Q.get("embed") === "1";
 if (EMBED) { // inside a business's website: compact, with a close button
   document.documentElement.classList.add("embed");
   const x = document.createElement("button"); x.textContent = "\u00d7"; x.setAttribute("aria-label", "Close chat"); x.className = "ge-x"; x.onclick = () => parent.postMessage("ge-close", "*");
-  document.body.appendChild(x);
+  document.getElementById("hd").appendChild(x);
 }
+let siteContext = "";
+addEventListener("message", (e) => { if (EMBED && e.source === parent && e.data && typeof e.data.ge_context === "string") siteContext = e.data.ge_context.slice(0, 900); });
 fetch("/demo-info/" + tenant).then(r => r.json()).then(i => {
   document.getElementById("title").textContent = i.name; document.title = i.name + " - receptionist demo";
+  const nm = i.name.replace(/ \(demo\)$/, ""); document.getElementById("av").textContent = nm.trim()[0] || "A";
+  if (i.colour && /^#[0-9a-f]{3,8}$/i.test(i.colour)) { document.documentElement.style.setProperty("--brand", i.colour); document.documentElement.style.setProperty("--brand2", i.colour); }
+  if (i.open_now === false) document.getElementById("sub").textContent = "AI receptionist \u00b7 closed now, can still book you in";
+  if (i.brand) { const a = document.createElement("a"); a.href = i.brand.url || "#"; a.target = "_blank"; a.rel = "noopener"; a.textContent = i.brand.name; const pw = document.getElementById("pw"); pw.append("Powered by ", a); }
   if (i.from_website) document.getElementById("note").textContent = "Demo built from this business's public website to show what a receptionist could do for them. Not affiliated with or endorsed by the business. Nothing you type is sent to them.";
   fetch(`/c/${tenant}/history?visitor=${encodeURIComponent(email)}`).then(r => r.json()).then(past => {
     if (past.length) { for (const m of past) add(m.direction === "in" ? "me" : "ai", m.body); return; }
     add("ai", Q.get("greet") || `Hi, welcome to ${i.name.replace(/ \(demo\)$/, "")}! I'm the AI receptionist. Ask me anything about us, what we do and what it costs, or I can find you a time.`);
   });
-  const reset = document.createElement("button"); reset.textContent = "Start a new chat"; reset.onclick = () => { localStorage.removeItem("ge_visitor"); location.reload(); }; document.getElementById("chips").appendChild(reset);
-  for (const q of ["What do you offer?", "What are your hours?", "Can I book an appointment?", "How much does it cost?"]) {
+  setTimeout(() => { const reset = document.createElement("button"); reset.textContent = "New chat"; reset.style.color = "var(--mut)"; reset.onclick = () => { localStorage.removeItem("ge_visitor"); location.reload(); }; document.getElementById("chips").appendChild(reset); }, 0);
+  for (const q of ["What do you offer?", "Prices", "Book a time", "Opening hours"]) {
     const b = document.createElement("button"); b.textContent = q; b.onclick = () => send(q); document.getElementById("chips").appendChild(b);
   }
 });
@@ -57,7 +77,7 @@ async function send(text) {
   add("me", text);
   const dots = document.createElement("div"); dots.className = "m ai typing"; dots.innerHTML = "<span></span><span></span><span></span>"; log.appendChild(dots); dots.scrollIntoView({ block: "end" });
   const started = Date.now();
-  const r = await fetch("/c/" + tenant, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, text }) }).then(r => r.json());
+  const r = await fetch("/c/" + tenant, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, text, context: siteContext || undefined }) }).then(r => r.json());
   await new Promise((ok) => setTimeout(ok, Math.max(0, 700 - (Date.now() - started))));
   dots.remove();
   add("ai", r.reply || r.error);
