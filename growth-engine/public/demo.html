@@ -19,7 +19,7 @@
  form button{background:#1f3a5f;color:#fff;border:0;border-radius:10px;padding:0 16px;font-size:14px}
 </style></head><body><div class="wrap">
 <header><h1 id="title">Receptionist</h1><p>AI receptionist demo, available 24/7</p></header>
-<div class="note">Demo built from this business's public website to show what a receptionist could do for them. Not affiliated with or endorsed by the business. Nothing you type is sent to them.</div>
+<div class="note" id="note">Sample business for testing. Test mode: no real emails, texts or payments.</div>
 <div id="log"></div>
 <div class="chips" id="chips"></div>
 <form id="f"><input id="t" placeholder="Ask about hours, prices, booking..." autocomplete="off"><button>Send</button></form>
@@ -32,6 +32,7 @@ const add = (cls, text) => { const d = document.createElement("div"); d.classNam
 const buttons = (opts) => { const w = document.createElement("div"); w.className = "chips"; w.style.padding = "0"; for (const o of opts) { const b = document.createElement("button"); b.textContent = o; b.onclick = () => { w.remove(); send(o); }; w.appendChild(b); } log.appendChild(w); log.scrollTop = 1e9; };
 fetch("/demo-info/" + tenant).then(r => r.json()).then(i => {
   document.getElementById("title").textContent = i.name; document.title = i.name + " - receptionist demo";
+  if (i.from_website) document.getElementById("note").textContent = "Demo built from this business's public website to show what a receptionist could do for them. Not affiliated with or endorsed by the business. Nothing you type is sent to them.";
   add("ai", `Hi! I'm the AI receptionist for ${i.name}. Ask me anything or I can help you book.`);
   for (const q of ["What do you offer?", "What are your hours?", "Can I book an appointment?", "How much does it cost?"]) {
     const b = document.createElement("button"); b.textContent = q; b.onclick = () => send(q); document.getElementById("chips").appendChild(b);
@@ -39,7 +40,7 @@ fetch("/demo-info/" + tenant).then(r => r.json()).then(i => {
 });
 async function send(text) {
   add("me", text);
-  const r = await fetch("/c/" + tenant, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, name: "Demo visitor", text }) }).then(r => r.json());
+  const r = await fetch("/c/" + tenant, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, text }) }).then(r => r.json());
   add("ai", r.reply || r.error);
   if (r.options && r.options.length) buttons(r.options);
   if (r.decision === "handed_over") { const d = document.createElement("div"); d.className = "tag"; d.textContent = "Passed to the team (in a live setup they'd get an alert)"; log.appendChild(d); }

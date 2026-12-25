@@ -227,8 +227,9 @@ function createAgent(db, engine, books, bookings, payments) {
     if (COMPLAINT.test(text)) return handover(out.action === "handover" ? out.reply : "I'm really sorry about that. I'm passing this to a team member now so a person can sort it out.", "complaint/legal", "hard rule: complaint/legal", provider);
 
     let reply = out.reply, action = out.action;
-    if (/^(i'?ll take|i'?d like (to (order|book)|the)|can i get|yes,? i'?d like|i'?ll sort it out when i come|as for my (mobile|number|email))/i.test(reply.trim()) || /\[insert [^\]]*\]/i.test(reply))
-      reply = action === "book" ? "Lovely, let me lock that in." : "Lovely. Anything else I can help with, or shall I find you a time?";
+    // The model sometimes writes as the customer. Only catch unmistakable cases, never normal staff phrasing.
+    if (/\[insert [^\]]*\]/i.test(reply) || /^(as for my (mobile|number|email)|my (mobile|number|email) is|i'?ll sort it out when i come in|i'?d like to (order|book) (the|a|an|my)\b(?!.*\byou\b))/i.test(reply.trim()))
+      reply = action === "book" ? "Lovely, let me lock that in." : "Sorry, could you say that another way? I want to make sure I get it right."
     // Clear manage intents are decided by code, not left to the model.
     if (calendar && !["handover"].includes(action)) {
       const up = bookings.upcoming(tenantId, contact.id);
