@@ -18,6 +18,9 @@
  input{flex:1;padding:10px 12px;border:1px solid #c9d3df;border-radius:10px;font-size:14px}
  form button{background:#1f3a5f;color:#fff;border:0;border-radius:10px;padding:0 16px;font-size:14px}
 .typing{display:inline-flex;gap:4px;padding:12px 14px}.typing span{width:7px;height:7px;border-radius:50%;background:#8a94a6;animation:tp 1.2s infinite}.typing span:nth-child(2){animation-delay:.2s}.typing span:nth-child(3){animation-delay:.4s}@keyframes tp{0%,60%,100%{opacity:.3;transform:translateY(0)}30%{opacity:1;transform:translateY(-3px)}}
+.form{display:flex;flex-direction:column;gap:6px;min-width:250px}.form input,.form select,.form textarea{padding:8px;border:1px solid #c9d1dc;border-radius:8px;font:inherit;font-size:15px}
+.slots{display:flex;flex-wrap:wrap;gap:5px}.slots button{padding:6px 8px;border:1px solid #c9d1dc;background:#fff;border-radius:8px}.slots button.on{background:#1f5f8b;color:#fff}
+.fgo{padding:9px;background:#1f5f8b;color:#fff;border:0;border-radius:8px;font-size:15px}.fmsg{font-size:13px;color:#a33}.fbar{display:flex;gap:6px;flex-wrap:wrap}.fbar button{padding:8px 10px;border:1px solid #1f5f8b;color:#1f5f8b;background:#fff;border-radius:16px}
 </style></head><body><div class="wrap">
 <header><h1 id="title">Receptionist</h1><p>AI receptionist demo, available 24/7</p></header>
 <div class="note" id="note">Sample business for testing. Test mode: no real emails, texts or payments.</div>
@@ -52,7 +55,47 @@ async function send(text) {
   dots.remove();
   add("ai", r.reply || r.error);
   if (r.options && r.options.length) buttons(r.options);
+  if (r.forms && r.forms.length) forms(r.forms);
   if (r.decision === "handed_over") { const d = document.createElement("div"); d.className = "tag"; d.textContent = "Passed to the team (in a live setup they'd get an alert)"; log.appendChild(d); }
 }
 document.getElementById("f").onsubmit = e => { e.preventDefault(); const t = document.getElementById("t"); if (t.value.trim()) send(t.value.trim()); t.value = ""; };
+
+// In-chat forms (no AI): shown when the chat is paused so the customer can still book or send an enquiry.
+function el(tag, attrs = {}, kids = []) { const e = document.createElement(tag); Object.assign(e, attrs); for (const k of kids) e.appendChild(typeof k === "string" ? document.createTextNode(k) : k); return e; }
+function forms(kinds) {
+  const bar = el("div", { className: "m ai fbar" });
+  for (const k of kinds) bar.appendChild(el("button", { textContent: k === "booking" ? "Book a time" : "Send an enquiry", onclick: () => (k === "booking" ? bookForm : enquiryForm)() }));
+  log.appendChild(bar); bar.scrollIntoView({ block: "end" });
+}
+const field = (ph, type = "text") => el("input", { placeholder: ph, type, autocapitalize: type === "email" ? "none" : "sentences" });
+function done(box, msg) { box.replaceChildren(el("div", { textContent: msg })); }
+async function bookForm() {
+  const box = el("div", { className: "m ai form" }); log.appendChild(box);
+  const s = await fetch(`/b/${tenant}/services`).then(r => r.json());
+  const svc = el("select"); for (const v of s.services) svc.appendChild(el("option", { value: v.id, textContent: `${v.name} (${v.minutes} min${v.price ? ", $" + v.price : ""})` }));
+  const day = el("input", { type: "date", value: s.today, min: s.today }), slots = el("div", { className: "slots" });
+  const name = field("Name"), em = field("Email", "email"), ph = field("Mobile", "tel"), msg = el("div", { className: "fmsg" }); let pick = null;
+  async function load(seek) { pick = null; slots.textContent = "Loading...";
+    let a = [];
+    for (let i = 0; i < (seek ? 14 : 1); i++) { // first open: jump to the next day with free times
+      a = await fetch(`/b/${tenant}/availability?date=${day.value}&service=${svc.value}`).then(r => r.json()).catch(() => []);
+      if (Array.isArray(a) && a.length) break; const d = new Date(day.value + "T12:00:00"); d.setDate(d.getDate() + 1); day.value = d.toISOString().slice(0, 10); } slots.textContent = Array.isArray(a) && a.length ? "" : "No free times that day.";
+    for (const x of [...new Map((a || []).map(x => [x.start, x])).values()]) { const b = el("button", { type: "button", textContent: x.start.slice(11), onclick: () => { pick = x.start; slots.querySelectorAll("button").forEach(e => e.classList.remove("on")); b.classList.add("on"); } }); slots.appendChild(b); } }
+  svc.onchange = () => load(true); day.onchange = () => load(false);
+  const go = el("button", { className: "fgo", textContent: "Book", onclick: async () => {
+    if (!pick) return msg.textContent = "Pick a time first."; if (!em.value.trim()) return msg.textContent = "Please add your email.";
+    const r = await fetch(`/b/${tenant}/book`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ service: svc.value, start: pick, name: name.value, email: em.value.trim(), phone: ph.value, visitor: email }) }); const j = await r.json();
+    if (r.ok) done(box, `Booked ${svc.selectedOptions[0].textContent.split(" (")[0]}, ${new Date(pick).toLocaleString("en-AU", { weekday: "long", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}. Check your email to confirm.`);
+    else msg.textContent = (j.error || "Something went wrong") + (j.suggestion ? ` Did you mean ${j.suggestion}?` : ""); } });
+  box.append(el("b", { textContent: "Book a time" }), svc, day, slots, name, em, ph, go, msg); box.scrollIntoView({ block: "end" }); load(true);
+}
+function enquiryForm() {
+  const box = el("div", { className: "m ai form" }); log.appendChild(box);
+  const name = field("Name"), em = field("Email", "email"), ph = field("Mobile (optional)", "tel"), tx = el("textarea", { placeholder: "Your message", rows: 3 }), msg = el("div", { className: "fmsg" });
+  const go = el("button", { className: "fgo", textContent: "Send", onclick: async () => {
+    if (!em.value.trim() || tx.value.trim().length < 2) return msg.textContent = "Please add your email and a message.";
+    const r = await fetch(`/b/${tenant}/enquiry`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: name.value, email: em.value.trim(), phone: ph.value, message: tx.value.trim(), visitor: email }) }); const j = await r.json();
+    r.ok ? done(box, j.reply) : msg.textContent = j.error || "Something went wrong"; } });
+  box.append(el("b", { textContent: "Send the team a message" }), name, em, ph, tx, go, msg); box.scrollIntoView({ block: "end" });
+}
 </script></body></html>

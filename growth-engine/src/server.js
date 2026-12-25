@@ -103,7 +103,7 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
     const chk = await checkEmail(m.email);
     if (!chk.ok) return c.json({ reply: chk.message, decision: "check_email", suggestion: chk.suggestion });
     const r = await agent.handleMessage(c.req.param("tenant"), { contact: { email: m.email, name: m.name, phone: m.phone }, text: m.text, agent: m.agent, ip: ipOf(c), human_token: m.human_token });
-    return c.json({ reply: r.reply || "Thanks, a team member will get back to you shortly.", decision: r.decision, options: r.options, payment_url: r.payment_url });
+    return c.json({ reply: r.reply || "Thanks, a team member will get back to you shortly.", decision: r.decision, options: r.options, payment_url: r.payment_url, forms: r.forms });
   });
 
   // Demo chat history so a visitor's conversation survives a reload (anonymous demo visitors only, never real customers).
@@ -133,11 +133,20 @@ ${publicTenants().map((b) => `<div style="background:#fff;border:1px solid #e3e7
   app.get("/book/:tenant", (c) => { const b = books[c.req.param("tenant")]; if (!b?.booking) return c.text("not found", 404); return c.html(require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "book.html"), "utf8")); });
   app.get("/b/:tenant/services", (c) => { const b = books[c.req.param("tenant")]; if (!b?.booking) return c.json({ error: "not found" }, 404);
     return c.json({ name: b.name, today: require("./bookings").nowLocal(b.booking.timezone).date, services: Object.entries(b.booking.services).map(([id, s]) => ({ id, name: s.name, minutes: s.minutes, price: s.price })) }); });
+  const wasRude = (tn, emails, ip) => emails.filter(Boolean).some((e) => { const d = JSON.parse(db.prepare("SELECT data FROM contacts WHERE tenant_id = ? AND email = ?").get(tn, String(e).toLowerCase())?.data || "{}"); return (d.abuse || []).length || (d.suspensions || []).length; }) || agent.ipSuspended(tn, ip);
+  // Enquiry form (no AI): goes straight to staff To-do and the chat history.
+  app.post("/b/:tenant/enquiry", async (c) => { const tn = c.req.param("tenant"); if (!books[tn]) return c.json({ error: "not found" }, 404);
+    if (!guard.rateLimit(`enq:${tn}:${ipOf(c)}`, 5, 3600e3)) return c.json({ error: "too many messages, please try later" }, 429);
+    const m = z.object({ email: z.string().email(), name: z.string().max(120).optional(), phone: z.string().max(40).optional(), message: z.string().min(2).max(2000), visitor: z.string().max(80).optional() }).parse(await c.req.json());
+    const { row: k } = engine.upsertContact(tn, { email: m.email, name: m.name, phone: m.phone }, "chat");
+    db.prepare("INSERT INTO messages (tenant_id, contact_id, channel, to_addr, subject, body, status, direction) VALUES (?,?,?,?,?,?,?,?)").run(tn, k.id, "chat", null, "enquiry", m.message, "received", "in");
+    const flagged = wasRude(tn, [m.email, m.visitor], ipOf(c));
+    tasks.add(tn, { type: "enquiry.reply", assignee: "staff", priority: 4, title: `${flagged ? "[Flag: rude in chat recently] " : ""}Enquiry from ${m.name || m.email}${m.phone ? " (" + m.phone + ")" : ""}: "${m.message.slice(0, 120)}"`, payload: { contact_id: k.id, email: m.email, phone: m.phone, message: m.message } });
+    return c.json({ ok: true, reply: "Thanks, your message is with the team. They'll get back to you." }); });
   app.get("/b/:tenant/availability", (c) => c.json(bookings.availability(c.req.param("tenant"), c.req.query())));
-  const OnlineBook = z.object({ email: z.string().email(), name: z.string().max(120).optional(), phone: z.string().max(40).optional(), service: z.string(), start: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/), staff: z.string().optional() });
+  const OnlineBook = z.object({ email: z.string().email(), name: z.string().max(120).optional(), phone: z.string().max(40).optional(), service: z.string(), start: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/), staff: z.string().optional(), visitor: z.string().max(80).optional() });
   app.post("/b/:tenant/book", async (c) => { const b = OnlineBook.parse(await c.req.json());
-    const chk = await checkEmail(b.email); if (!chk.ok) return c.json({ error: chk.message, reason: chk.reason, suggestion: chk.suggestion }, 422); const kd = JSON.parse(db.prepare("SELECT data FROM contacts WHERE tenant_id = ? AND email = ?").get(c.req.param("tenant"), b.email.toLowerCase())?.data || "{}");
-    const flagged = (kd.abuse || []).length || (kd.suspensions || []).length || agent.ipSuspended(c.req.param("tenant"), ipOf(c));
+    const chk = await checkEmail(b.email); if (!chk.ok) return c.json({ error: chk.message, reason: chk.reason, suggestion: chk.suggestion }, 422); const flagged = wasRude(c.req.param("tenant"), [b.email, b.visitor], ipOf(c));
     return c.json(await bookings.create(c.req.param("tenant"), { ...(flagged ? { notes: "Flag: was rude in chat recently, see chat history" } : {}), contact: { email: b.email, name: b.name, phone: b.phone }, service: b.service, start: b.start, staff: b.staff, source: "online" }), 201); });
   // Calendar feed for staff phones: /ical/<tenant>/<ical_token>.ics
   app.get("/ical/:tenant/:token", (c) => { const b = books[c.req.param("tenant")]; if (!b?.booking?.ical_token || c.req.param("token") !== b.booking.ical_token + ".ics") return c.text("not found", 404); return c.body(bookings.ical(b.tenant), 200, { "content-type": "text/calendar" }); });

@@ -194,8 +194,10 @@ function createAgent(db, engine, books, bookings, payments) {
     const cdata = () => JSON.parse(contact.data || "{}");
     const until = Math.max(cdata().abuse_paused_until || 0, ip ? db.prepare("SELECT until FROM abuse_ips WHERE tenant_id = ? AND ip = ?").get(tenantId, ip)?.until || 0 : 0);
     if (until > Date.now()) {
-      const long = until - Date.now() > 3 * 3600e3;
-      return finish("sent", long ? `This chat is unavailable until ${new Date(until).toLocaleString("en-AU", { timeZone: book.booking?.timezone || "Australia/Sydney", weekday: "long", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}. You can still book online at ${process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || ""}/book/${tenantId}, or contact ${book.name} directly.` : "I'll leave it there for now. Feel free to message again later if you need anything.", "none", 1, "chat suspended after abuse", null);
+      // Chat is suspended, but the business still takes bookings and enquiries through plain forms (no AI).
+      const when = new Date(until).toLocaleString("en-AU", { timeZone: book.booking?.timezone || "Australia/Sydney", weekday: "long", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+      const r = finish("sent", `Chat is paused until ${when}. You can still ${book.booking ? "book or " : ""}send the team a message below.`, "none", 1, "chat suspended after abuse", null);
+      return { ...r, forms: [...(book.booking ? ["booking"] : []), "enquiry"] };
     }
 
     // Context: live calendar, menu, memory.
@@ -240,9 +242,9 @@ function createAgent(db, engine, books, bookings, payments) {
       const strikes = out.threat === true ? 99 : d.abuse.length, limit = book.limits?.abuse_strikes || 3;
       let pauseMs = 0;
       if (strikes >= limit) {
-        // Escalates automatically, no staff needed: 30 min, then 24 hours, then 7 days (threats go straight to 7 days). Counted over 30 days.
+        // Escalates automatically, no staff needed: 15 min, then 24 hours, then 7 days (threats go straight to 7 days). Counted over 30 days.
         d.suspensions = (d.suspensions || []).filter((x) => x > Date.now() - 30 * 86400e3);
-        const steps = (book.limits?.abuse_suspend_minutes || [30, 1440, 10080]).map((m) => m * 60e3);
+        const steps = (book.limits?.abuse_suspend_minutes || [15, 1440, 10080]).map((m) => m * 60e3);
         pauseMs = out.threat === true ? steps[steps.length - 1] : steps[Math.min(d.suspensions.length, steps.length - 1)];
         d.suspensions.push(Date.now()); d.abuse = []; d.abuse_paused_until = Date.now() + pauseMs;
         if (ip) db.prepare("INSERT INTO abuse_ips (tenant_id, ip, until) VALUES (?,?,?) ON CONFLICT(tenant_id, ip) DO UPDATE SET until = excluded.until").run(tenantId, ip, Date.now() + pauseMs);
@@ -250,7 +252,7 @@ function createAgent(db, engine, books, bookings, payments) {
       db.prepare("UPDATE contacts SET data = ? WHERE id = ?").run(JSON.stringify(d), contact.id); contact.data = JSON.stringify(d);
       const tq = taskQueue();
       if (tq) tq.add(tenantId, { type: "contact.review", assignee: "staff", priority: strikes >= limit ? 2 : 6, title: `${strikes >= limit ? (out.threat === true ? "THREAT, chat suspended 7 days" : `Chat suspended ${pauseMs >= 86400e3 ? Math.round(pauseMs / 86400e3) + " day(s)" : Math.round(pauseMs / 60e3) + " min"}`) : "Rude message"} from ${contact.name || contact.email || "a visitor"}: "${text.slice(0, 80)}"`, payload: { contact_id: contact.id, strikes, options: ["ok", "lift_suspension"] }, idem_key: `abuse:${contact.id}:${strikes >= limit ? "suspend:" + Date.now() : "flag:" + new Date().toISOString().slice(0, 10)}` });
-      if (strikes >= limit) return finish("sent", out.threat === true ? "I'm ending this chat now. The team has been notified." : "I'll leave it there for now. Feel free to message again later if you need anything.", "none", 1, `chat suspended ${Math.round(pauseMs / 60e3)} min`, provider);
+      if (strikes >= limit) return finish("sent", out.threat === true ? "I'm ending this chat now. The team has been notified." : `I'll leave it there for now. Chat is paused for ${pauseMs >= 86400e3 ? Math.round(pauseMs / 86400e3) + (pauseMs >= 2 * 86400e3 ? " days" : " day") : Math.round(pauseMs / 60e3) + " minutes"}, but you can still ${book.booking ? "book or " : ""}message the team below.`, "none", 1, `chat suspended ${Math.round(pauseMs / 60e3)} min`, provider, out.threat === true ? {} : { forms: [...(book.booking ? ["booking"] : []), "enquiry"] });
     }
     if (out.remember) remember(contact, out.remember);
     if (out.details && typeof out.details === "object") saveDetails(contact, out.details);
