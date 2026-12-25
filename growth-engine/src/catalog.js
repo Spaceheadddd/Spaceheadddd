@@ -101,7 +101,7 @@ const SAMPLES = {
       { id: "group", name: "Group booking (8+)", price: 0, minutes: 120, description: "Set menu available" } ] } ],
 };
 const SAMPLE_BILLING = {
-  clinic: { health_funds: "Most major health funds accepted", hicaps: true, medicare: "Medicare rebates with a GP care plan (CDM/EPC) referral", bulk_billing: false, ndis: "NDIS self- and plan-managed participants welcome", dva: "DVA accepted with a referral" },
+  clinic: { health_funds: "All major health funds accepted, including Bupa, Medibank, HCF, nib, ahm, HBF, Teachers Health, CBHS and GU Health", workcover: "WorkCover / workers compensation claims accepted with a claim number", private: "Self-paying patients welcome, no referral needed", hicaps: true, medicare: "Medicare rebates with a GP care plan (CDM/EPC) referral", bulk_billing: false, ndis: "NDIS self- and plan-managed participants welcome", dva: "DVA accepted with a referral" },
 };
 const SAMPLE_FAQS = {
   default: [{ q: "Do you take walk-ins?", a: "Yes when we have a free spot, but booking guarantees your time." }, { q: "How do I pay?", a: "Card, cash or tap on the day." }],

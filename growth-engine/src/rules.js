@@ -20,7 +20,7 @@ const AgentCfg = z.object({
   actions: z.record(z.enum(["auto", "auto_with_limits", "approve", "never"])).default({}),
   min_confidence: z.number().min(0).max(1).default(0.75),
   handover_topics: z.array(z.string()).default(["complaint", "refund", "legal"]),
-  max_turns: z.number().default(12),
+  max_turns: z.number().default(80),   // cost guard per chat; real conversations never get near it
   playbook: z.string().optional(),
   persona: z.string().optional(),
 });
