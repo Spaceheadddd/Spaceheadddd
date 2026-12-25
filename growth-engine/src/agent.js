@@ -4,7 +4,7 @@ const { tenantMode } = require("./mode");
 
 // Topics the AI may never handle itself, per niche (enforced by code, not by the prompt).
 const HARD_HANDOVER = {
-  clinic: /\b(pain|injur\w*|symptom\w*|diagnos\w*|medicat\w*|prescri\w*|treatment for|swelling|numb\w*|is it serious|what'?s causing)\b/i,
+  clinic: /\b(pain|injur\w*|symptom\w*|diagnos\w*|medicat\w*|prescri\w*|treatment for|swelling|numb(ness|ed)?|is it serious|what'?s causing)\b/i,
   all: /\b(lawyer|legal action|sue|refund|chargeback|complain\w*|not happy|disgusted|ombudsman)\b/i,
 };
 const BOT_QUESTION = /\b(are you (a |an )?(bot|ai|robot|real person|human))\b/i;
@@ -15,8 +15,10 @@ function systemPrompt(book, a, contact) {
     `Goal: ${a.goal}. Be brief (1-3 sentences), warm, plain Australian English. Never invent prices, times or policies that are not in the facts.`,
     `Facts about the business:\n${a.facts || "(none given - offer to have the team follow up)"}`,
     `Hand over to a human (action "handover") for: ${a.handover_topics.join(", ")}, and anything not covered by the facts that needs a firm answer${book.niche === "clinic" ? ", and ANY health, symptom or treatment question" : ""}.`,
+    a.facts.startsWith("Free times") ? `BOOKING RULES: Only offer times from the "Free times" list. Never say a time is available unless it is listed. You cannot confirm bookings yourself: when the customer picks a listed time (or asks for a specific day and time), return action "book" with "time" set (e.g. "Saturday 10am") and a short reply; the system checks the calendar and confirms. Never write "you're booked" yourself.` : `BOOKING RULES: There is no live calendar. When the customer gives a day and time, return action "book" with "time" set, and say you've passed the request to the team to confirm. Never say a booking is confirmed.`,
     `Customer: ${contact.name || "unknown"}, state: ${contact.state}.`,
-    `Reply ONLY with JSON: {"reply": string, "action": "none"|"offer_times"|"book"|"send_link"|"handover", "confidence": 0-1, "time": string (only for book), "topic": string (only for handover)}`,
+    `Reply ONLY with JSON: {"reply": string, "action": "none"|"offer_times"|"book"|"send_link"|"handover", "confidence": 0-1, "time": string like "Saturday 11am" (only for book, include the day), "service": exact service name (only for book), "topic": string (only for handover)}`,
+    `Handle normal questions and price objections yourself using the facts (explain what's included, offer a time). Only hand over when a rule above says so.`,
   ].join("\n\n");
 }
 
@@ -59,12 +61,14 @@ function createAgent(db, engine, books, bookings) {
       // Live calendar: give the agent real free times instead of anything typed into the facts.
       let live = cfg;
       if (book.booking && bookings) {
-        const asked = bookings.dayFromText(tenantId, text);
+        const recent = [text, ...turns.filter((t) => t.direction === "in").map((t) => t.body).reverse()].slice(0, 4);
+        const asked = recent.map((m) => bookings.dayFromText(tenantId, m)).find(Boolean);
         let slots = asked ? bookings.nextFree(tenantId, null, 1, 4, { date: asked }) : [];
         if (!slots.length) slots = bookings.nextFree(tenantId, null, 7, 6);
         const free = slots.map((s) => new Date(s.start + ":00").toLocaleString("en-AU", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).replace(/\./g, "").replace(/,/g, ""));
         const svc = Object.values(book.booking.services).map((s) => `${s.name} (${s.minutes} min${s.price ? `, $${s.price}` : ""})`).join("; ");
-        live = { ...cfg, facts: `Free times${asked && slots[0]?.start.startsWith(asked) ? " that day" : " this week"}: ${free.join(", ") || "none - offer to take a booking request"}\nServices: ${svc}\n${cfg.facts}` };
+        const hrs = Object.entries(book.booking.hours).map(([d, h]) => `${d[0].toUpperCase() + d.slice(1)} ${h}`).join(", ");
+        live = { ...cfg, facts: `Free times${asked && slots[0]?.start.startsWith(asked) ? " that day" : " this week"}: ${free.join(", ") || "none - offer to take a booking request"}\nServices (use these exact names): ${svc}\nOpening hours: ${hrs}\n${cfg.facts}` };
       }
       const r = await complete(db, tenantId, book.ai, [{ role: "system", content: systemPrompt(book, live, contact) },
         ...turns.map((t) => ({ role: t.direction === "in" ? "user" : "assistant", content: t.body }))], "agent");
@@ -80,6 +84,7 @@ function createAgent(db, engine, books, bookings) {
       return finish("handed_over", reply, "handover", 1, `hard rule: ${hard}`, provider);
     }
     let reply = out.reply;
+    if ((out.action || "none") !== "book" && /you'?re (all )?booked|booking (is )?confirmed/i.test(reply)) out.action = "book"; // treat as a booking attempt so the calendar decides
     if (BOT_QUESTION.test(text) && !/\bAI\b|assistant/i.test(reply)) reply = "I'm an AI assistant for " + book.name + ". " + reply;
 
     const action = out.action || "none";
@@ -98,9 +103,15 @@ function createAgent(db, engine, books, bookings) {
     if (action === "book" && book.booking && bookings) {
       // Real calendar booking. If the time is taken, offer real alternatives instead.
       const convo = turns.filter((t) => t.direction === "in").map((t) => t.body).join(" ");
-      const when = bookings.parseWhen(tenantId, out.time || text) || bookings.parseWhen(tenantId, convo);
+      const lastDay = [text, ...turns.filter((t) => t.direction === "in").map((t) => t.body).reverse()].map((m) => bookings.dayFromText(tenantId, m)).find(Boolean);
+      const tOnly = /(\d{1,2})(?::(\d{2}))?\s?(am|pm)/i.exec(out.time || text);
+      const when = bookings.parseWhen(tenantId, out.time || "") || bookings.parseWhen(tenantId, text)
+        || (lastDay && tOnly ? { date: lastDay, time: `${String((+tOnly[1] % 12) + (tOnly[3].toLowerCase() === "pm" ? 12 : 0)).padStart(2, "0")}:${tOnly[2] || "00"}` } : null);
       const svcs = book.booking.services;
-      const svcId = Object.keys(svcs).find((k) => new RegExp(svcs[k].name.split(" ")[0], "i").test(convo + " " + (out.service || ""))) || Object.keys(svcs)[0];
+      const norm = (s) => String(s || "").toLowerCase();
+      const svcId = Object.keys(svcs).find((k) => norm(out.service) && (norm(out.service).includes(norm(svcs[k].name)) || norm(svcs[k].name).includes(norm(out.service))))
+        || Object.keys(svcs).find((k) => norm(text).includes(norm(svcs[k].name)))
+        || Object.keys(svcs)[0];
       if (!when) return finish("held_for_approval", reply, action, out.confidence, "could not work out the booking time", provider);
       try {
         const b = await bookings.create(tenantId, { contact: { email: contact.email, name: contact.name }, service: svcId, start: `${when.date}T${when.time}`, source: "agent" });
@@ -111,6 +122,8 @@ function createAgent(db, engine, books, bookings) {
         return finish("sent", alt ? `Sorry, that time's taken. I can do ${alt} that day. Which suits?` : "Sorry, that day is fully booked. Would another day work?", "offer_times", out.confidence, "requested time not free", provider);
       }
     }
+    // Safety: without a calendar, a "book" is only a request; never let the AI claim it's confirmed.
+    if (action === "book" && /you'?re (all )?booked|booking (is )?confirmed|see you (then|on)/i.test(reply)) reply = `Thanks, I've passed your request for ${out.time || "that time"} to the team and they'll confirm shortly.`;
     if (action === "book") await engine.handleEvent(tenantId, { type: "booking.created", contact: { email: contact.email }, data: { time: out.time || "", via: "agent" } });
     return finish("sent", reply, action, out.confidence, `level ${level}`, provider);
   }

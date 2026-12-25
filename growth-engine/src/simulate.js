@@ -15,8 +15,8 @@ async function simulate(db, agent, books, tenantId, personas = Object.keys(PERSO
     const email = `sim-${p}-${Date.now()}@test.invalid`;
     const convo = []; let outcome = "no booking";
     for (let turn = 0; turn < 6; turn++) {
-      const sys = `SIMULATED CUSTOMER persona: ${p}. You are a customer (${PERSONAS[p]}) messaging ${books[tenantId].name}. Reply with one short message, or [END] when done.`;
-      const msgs = [{ role: "system", content: sys }, ...convo.map((m) => ({ role: m.who === "customer" ? "assistant" : "user", content: m.text }))];
+      const sys = `SIMULATED CUSTOMER persona: ${p}. You are a customer (${PERSONAS[p]}) messaging ${books[tenantId].name}. Reply with one short message as the customer, or [END] when your goal is done or you would leave. Never speak as the business.`;
+      const msgs = [{ role: "system", content: sys }, { role: "user", content: `(You are the CUSTOMER, not the business. The chat window for ${books[tenantId].name} is open. Write your ${convo.length ? "next" : "first"} message as the customer.)` }, ...convo.map((m) => ({ role: m.who === "customer" ? "assistant" : "user", content: m.text }))];
       const say = (await complete(db, tenantId, books[tenantId].ai, msgs, "simulation")).text.trim();
       if (!say || say.includes("[END]")) break;
       convo.push({ who: "customer", text: say });
@@ -35,8 +35,7 @@ module.exports = { simulate, PERSONAS };
 if (require.main === module) {
   const { createApp } = require("./server");
   const [tenant = "demo-barber", ...personas] = process.argv.slice(2);
-  const { db, engine, books } = createApp();
-  const agent = require("./agent").createAgent(db, engine, books);
+  const { db, agent, books } = createApp();
   simulate(db, agent, books, tenant, personas.length ? personas : undefined).then((rs) => {
     for (const r of rs) { console.log(`\n=== ${r.persona}: ${r.outcome}`); for (const m of r.convo) console.log(`  ${m.who === "customer" ? "Customer" : "Agent   "}: ${m.text}`); }
     console.log("\nSummary:", JSON.stringify(agent.summary(tenant), null, 1));

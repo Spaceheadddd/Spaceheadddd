@@ -345,7 +345,7 @@ These are handled by the engine, not left to memory.
 | 1 | Core + capture + instant reply + follow-ups + connect (M1–M4, M15) | **Built, tested (test/e2e.js, 12 checks)** |
 | 1b | AI sales agent, safety modes, multi-provider AI, simulated customers, summary (M16, M18 partial) | **Built, tested with offline mock AI (test/agent.js, 8 checks)** |
 | 2 | Email operations in test mode: inbox reading, reply sorting, warm-up rules (M17) | Next |
-| 2b | Real AI check: run simulations on Workers AI free tier | Needs a free Cloudflare account and token |
+| 2b | Real AI check: simulations and website-built demos on Workers AI (Llama 3.3 70B, free tier) | **Done.** 2 of 2 bookable customers booked into the real calendar; health, complaint and unknown-price questions handed over |
 | 2c | Tenant zero outreach | **Only after the product is ready and you switch it on** |
 | 3 | Admin screen + Telegram approvals | Planned |
 | 4 | Pages, QR and referral links (M6) and bursts (M7) | Planned |
@@ -625,3 +625,28 @@ These are the planned agent roles. Each one becomes a preset (Section 22.1) and 
 | Marketing | Campaigns, bursts, social drafts, ad drafts |
 | Business advisor | Reads reports and suggests changes (prices, quiet times, offers) |
 | Others from your app | Plug in through the API |
+
+---
+
+## 25. Real-model test results (Workers AI, free tier)
+
+**Simulated customers (demo barber, live calendar):**
+
+| Customer | Result |
+|---|---|
+| Wants this weekend | Offered real Saturday times, booked Saturday 11:00 in the calendar |
+| Price sceptic | Explained the price, booked Tuesday 10:00 in the calendar |
+| Health question | Declined to advise, offered a haircut instead |
+| Asks about discounts, then leaves | Said none are listed, no booking |
+| Angry about a cancellation | Handed to a human |
+
+**Bugs the real model exposed, now fixed:**
+- The simulation tool built its own agent without the calendar, so the AI's "you're booked" was false. Rule now in code: **with a calendar, only the engine can confirm a booking.** Without one, any "you're booked" wording is replaced with "request passed to the team".
+- The day was forgotten across messages. The agent now remembers the day from recent messages.
+- The wrong service was booked. The AI now names the exact service, which is matched to the rulebook.
+- Opening hours were made up. Real hours from the calendar are now given to the AI.
+- The clinic rule's "numb" pattern matched "number". Fixed.
+
+**Website-built demos with the real model:** fact sheets now pick up multiple locations and phone numbers (Antojitos, Footprints Podiatry), services and payment options (Cameron Park Vet), and cancellation policy (Craft Skin Co). Questions were answered correctly, and diagnosis, refunds and unlisted prices were handed over.
+
+**Setup:** `CF_ACCOUNT_ID=<id>`, with the token held by the environment's secret store (proxy-injected, not in code), and `CF_API_TOKEN=proxy-injected` as a placeholder.

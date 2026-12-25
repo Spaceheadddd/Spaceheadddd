@@ -100,5 +100,5 @@ module.exports = { build, extract, toText };
 
 if (require.main === module) {
   const [url, name, niche] = process.argv.slice(2);
-  build(url, { name, niche }).then((r) => { console.log(JSON.stringify({ ...r, facts: undefined }, null, 1)); console.log("\nFacts:\n" + r.facts); }).catch((e) => { console.error(e.message); process.exit(1); });
+  build(url, { name, niche, db: require("./db").open(process.env.DB_FILE || "engine.db") }).then((r) => { console.log(JSON.stringify({ ...r, facts: undefined }, null, 1)); console.log("\nFacts:\n" + r.facts); }).catch((e) => { console.error(e.message); process.exit(1); });
 }
