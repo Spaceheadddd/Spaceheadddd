@@ -20,12 +20,31 @@ const SAMPLES = {
       { id: "microneedling", name: "Microneedling", price_from: 250, minutes: 60, description: "Course of 3 recommended", options: [{ name: "Pack of 3", price: 660 }] } ] } ],
   spa: [
     { name: "Massage", items: [
-      { id: "relax_60", name: "Relaxation massage (60 min)", price: 110, minutes: 60, options: [{ name: "90 minutes", price: 155 }, { name: "Hot stones", price: 20 }] },
-      { id: "remedial_60", name: "Remedial massage (60 min)", price: 120, minutes: 60, benefits: ["targets tight or sore muscles", "may be claimable with private health extras"] } ] },
+      { id: "relax_60", name: "Relaxation massage (60 min)", price: 110, minutes: 60,
+        description: "Slow, flowing full-body massage with warm aromatherapy oil",
+        includes: ["choice of oil (lavender, eucalyptus or unscented)", "full body: back, neck, shoulders, arms, legs, feet", "warm towels and herbal tea after"],
+        best_for: "switching off, stress, sleep, a treat", feel: "gentle to medium pressure, very calming",
+        options: [{ name: "Upgrade to 90 minutes", price: 45 }, { name: "Hot stones", price: 20 }, { name: "Scalp massage add-on", price: 15 }] },
+      { id: "remedial_60", name: "Remedial massage (60 min)", price: 120, minutes: 60,
+        description: "Firmer, targeted massage by a qualified remedial therapist",
+        includes: ["quick chat about where you're tight", "focused work on problem areas (neck, shoulders, lower back)", "stretching and trigger-point work"],
+        best_for: "tight shoulders, desk posture, sport, recurring tension", feel: "medium to firm, you choose the pressure",
+        benefits: ["eases tight, sore muscles", "can be claimed with most private health extras on the spot (HICAPS)"],
+        options: [{ name: "Upgrade to 90 minutes", price: 50 }, { name: "Hot stones", price: 20 }, { name: "Cupping", price: 20 }] } ] },
     { name: "Packages", items: [
-      { id: "pamper", name: "Pamper package (massage + facial)", price: 220, minutes: 120 },
-      { id: "couples", name: "Couples massage (60 min)", price: 230, minutes: 60 },
-      { id: "voucher", name: "Gift voucher", price_from: 50, minutes: 0 } ] } ],
+      { id: "pamper", name: "Pamper package (massage + facial)", price: 220, minutes: 120,
+        description: "Our most popular half-day treat",
+        includes: ["60 min relaxation massage", "45 min hydrating facial", "foot soak on arrival", "herbal tea and a light snack"],
+        best_for: "birthdays, a well-earned break, gifting", feel: "fully relaxing from start to finish", saves: 35 },
+      { id: "couples", name: "Couples massage (60 min)", price: 230, minutes: 60,
+        description: "Side-by-side relaxation massages in our double room",
+        includes: ["two therapists at the same time", "private double room", "a glass of bubbles or kombucha each after"],
+        best_for: "anniversaries, date day, mother and daughter, best friends" },
+      { id: "mum_to_be", name: "Pregnancy massage (60 min)", price: 125, minutes: 60,
+        description: "Side-lying massage with pregnancy cushions, for second and third trimester",
+        includes: ["supportive side-lying position", "focus on back, hips and swollen feet"], best_for: "mums-to-be from 13 weeks" },
+      { id: "voucher", name: "Gift voucher", price_from: 50, minutes: 0,
+        description: "Any amount or any treatment, emailed instantly, valid 3 years", best_for: "birthdays, Mother's Day, thank-yous" } ] } ],
   clinic: [
     { name: "Appointments", items: [
       { id: "initial", name: "Initial assessment", price: 95, minutes: 45, benefits: ["full assessment of the problem", "a clear treatment plan", "hands-on treatment in the first session"] },
@@ -72,7 +91,16 @@ function describe(book) {
     out.push(`MENU${cat.sample ? " (SAMPLE PRICES for this demo - say prices are examples if asked)" : ""}:`);
     for (const c of cat.categories) {
       out.push(`- ${c.name}:`);
-      for (const i of c.items) out.push(`  * ${i.name}: ${priceText(i)}${i.minutes ? `, ${i.minutes} min` : ""}${i.description ? ` - ${i.description}` : ""}${i.benefits ? ` (benefits: ${i.benefits.join(", ")})` : ""}${i.options ? ` [options: ${i.options.map((o) => `${o.name} +${money(o.price)}`).join(", ")}]` : ""}${i.deposit ? ` [deposit ${money(i.deposit)}]` : ""}`);
+      for (const i of c.items) {
+        out.push(`  * ${i.name}: ${priceText(i)}${i.minutes ? `, ${i.minutes} min` : ""}${i.description ? ` - ${i.description}` : ""}`);
+        if (i.includes) out.push(`      includes: ${i.includes.join("; ")}`);
+        if (i.best_for) out.push(`      best for: ${i.best_for}`);
+        if (i.feel) out.push(`      feels like: ${i.feel}`);
+        if (i.benefits) out.push(`      benefits: ${i.benefits.join("; ")}`);
+        if (i.saves) out.push(`      value: saves $${i.saves} vs booking separately`);
+        if (i.options) out.push(`      add-ons: ${i.options.map((o) => `${o.name} +${money(o.price)}`).join("; ")}`);
+        if (i.deposit) out.push(`      deposit: ${money(i.deposit)}`);
+      }
     }
   }
   const b = book.billing;

@@ -740,3 +740,21 @@ Open-source alternatives for later: Medusa (MIT) for full product catalogues and
 **Real-model results (Workers AI):** back pain was handled by recommending the Initial assessment, answering the price and HICAPS question, offering Thursday after-work times and booking 6pm with Kim into the calendar. At the spa, it recommended remedial massage for tense shoulders, priced the hot-stones add-on correctly ($140) and created a gift-voucher payment link. A returning customer was recognised and offered a follow-up.
 
 **Known slips to improve:** it skipped the bulk-billing question once (answered the next message instead), and it once called a Thursday booking "today". Both are prompt-level issues and don't affect what gets booked.
+
+---
+
+## 31. Niche playbooks (how each agent talks)
+
+Each kind of business gets a **playbook** describing how a great human host would sell (`src/agent.js`, `PLAYBOOKS`). A client can override it with `agents.<name>.playbook` in their rulebook.
+
+| Niche | Style |
+|---|---|
+| Spa / massage / wellness | Warm spa host. Asks one question about what they're after, then paints the picture (what happens, what's included, how it feels, how long, price), suggests one fitting add-on, ends with two times. Gifts get voucher vs package. Couples get the double room experience. |
+| Beauty / skin | Skin therapist. Asks the goal and explains the treatment and usual results, without promising them |
+| Barber | Casual and quick. Suggests the combo when a beard is mentioned. |
+| Clinic | Caring receptionist. Recommends the right appointment, explains claiming |
+| Restaurant | Friendly host. Party size, time, dietary needs, set menus |
+
+Richer menu fields support this: `includes`, `best_for`, `feel`, `benefits`, `saves`, `options` (add-ons).
+
+**Real-model spa results:** a first-timer was guided from relaxation massage to the Pamper package with the full experience described and two times offered. A gift for a 60th got the Pamper package offered as a voucher or a booking. An anniversary got the couples massage with the double room and a drink after. A 20-weeks-pregnant customer got the pregnancy massage, correctly matched.

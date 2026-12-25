@@ -21,6 +21,7 @@ const AgentCfg = z.object({
   min_confidence: z.number().min(0).max(1).default(0.75),
   handover_topics: z.array(z.string()).default(["complaint", "refund", "legal"]),
   max_turns: z.number().default(12),
+  playbook: z.string().optional(),
 });
 const Rulebook = z.object({
   tenant: z.string().regex(/^[a-z0-9_-]+$/),

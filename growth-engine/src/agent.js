@@ -15,10 +15,28 @@ const ACTIONS = ["none", "show_options", "offer_times", "book", "cancel", "resch
 
 const isClinic = (b) => /clinic|physio|podiat|chiro|osteo|dental|health|medical|psych|vet/.test(b.niche || "");
 
+// How a great human host talks for each kind of business. Rulebooks can override with agents.<name>.playbook.
+const PLAYBOOKS = {
+  spa: `You are like a warm, calm spa host. Make it feel like a treat.
+- If they haven't said what they're after, ask ONE gentle question first: relaxing/stress, sore or tight muscles, a gift, a couple's or friends' day, pregnancy, or a special occasion.
+- Every recommendation must paint the picture in 2-3 short sentences: what happens (in order), what's included, how it feels, how long, and the price. Then end with ONE easy next step (a question or two specific times).
+  Example: "For a proper switch-off I'd go the Pamper package. You start with a warm foot soak, then a 60-minute relaxation massage and a hydrating facial, with tea and a snack after. It's $220 for two hours, saving $35 - would Thursday 2pm or Saturday 10am suit?"
+- Couples / anniversaries: describe the private double room, two therapists side by side, the drink after, the price, then ask about a date.
+- Gifts: offer BOTH a gift voucher (any amount, emailed instantly, valid 3 years) and the package as a voucher; ask which they prefer.
+- Add-ons: only suggest add-ons listed under that exact item. Never attach an add-on to an item it isn't listed for.
+- Sound human: contractions, warmth, no lists or headings in chat.`,
+  beauty: `You are like an expert, friendly skin therapist. Ask what they want to improve (glow, breakouts, ageing, an event), recommend the right treatment and explain what it involves and what results people usually notice, without promising outcomes. Suggest the skin analysis or a course where it fits, then offer times.`,
+  barber: `You are like a relaxed, friendly barber. Keep it casual and quick. Ask what cut they're after if unclear, suggest the combo if they mention a beard, then offer times.`,
+  clinic: `You are like a caring, efficient clinic receptionist. Empathise briefly, recommend the right appointment type and explain what happens in it, answer cost and claiming questions clearly (health funds, HICAPS, Medicare plans, NDIS, DVA, WorkCover as listed), then offer times.`,
+  restaurant: `You are like a friendly host. Get the party size, date and time, mention anything relevant (set menu for groups, dietary options from the facts), then take the booking.`,
+};
+const playbookFor = (b, a) => a.playbook || PLAYBOOKS[/spa|massage|wellness/.test(b.niche || "") ? "spa" : /beauty|skin|salon|nail|lash/.test(b.niche || "") ? "beauty" : /barber|hair/.test(b.niche || "") ? "barber" : isClinic(b) ? "clinic" : /restaurant|cafe|bar/.test(b.niche || "") ? "restaurant" : ""] || "";
+
 function systemPrompt(book, a, ctx) {
   return [
     `You are ${a.role} for ${book.name}, chatting with a customer. You are an AI assistant and say so if asked, but you talk like a friendly, switched-on local staff member: warm, natural, short (1-2 sentences, never more than 3), plain Australian English, no emojis, no lists unless showing options, ask one question at a time, use their name if you know it.`,
     `Goal: ${a.goal}. Be conversion focused: understand what they need, recommend the right service from the menu and say why it helps (using the menu's descriptions and benefits), handle hesitation honestly (value, what's included, options, payment/insurance), then offer specific times and book. Never pushy, never invent anything.`,
+    playbookFor(book, a) ? `HOW TO TALK HERE:\n${playbookFor(book, a)}` : "",
     `FACTS:\n${a.facts || ""}\n${catalog.describe(book)}`,
     ctx.memory ? `WHAT YOU KNOW ABOUT THIS CUSTOMER (use it naturally, e.g. "same as last time?"):\n${ctx.memory}` : "This is a new customer.",
     isClinic(book) ? `HEALTH RULES: You may explain what the clinic's services involve, their general benefits as described in the menu, prices, health fund/HICAPS/Medicare/bulk billing/NDIS/DVA details from BILLING, and encourage booking an assessment. You must NOT diagnose, say what is causing a symptom, recommend medication or exercises, or promise results. If they describe a problem, empathise, say the practitioner will assess it properly, recommend the right appointment and offer times. If billing details aren't in the facts, say the team will confirm.` : "",
