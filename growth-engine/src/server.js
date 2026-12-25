@@ -282,6 +282,7 @@ ${publicTenants().map((b) => `<div style="background:#fff;border:1px solid #e3e7
   app.post("/v1/tasks/:id/complete", async (c) => {
     const t = own(c), result = await c.req.json().catch(() => ({}));
     // Staff decisions that change data.
+    if (t.type === "contact.review" && result.choice === "lift_suspension") { const k = db.prepare("SELECT data FROM contacts WHERE id = ? AND tenant_id = ?").get(t.payload.contact_id, c.get("tenant")); if (k) { const d = JSON.parse(k.data || "{}"); delete d.abuse_paused_until; d.abuse = []; db.prepare("UPDATE contacts SET data = ? WHERE id = ?").run(JSON.stringify(d), t.payload.contact_id); } }
     if (t.type === "attendance.check" && ["completed", "no_show"].includes(result.choice)) await bookings.update(c.get("tenant"), t.payload.booking_id, { status: result.choice });
     return c.json(tasks.complete(t.id, result, { by: c.get("actor") }));
   });
