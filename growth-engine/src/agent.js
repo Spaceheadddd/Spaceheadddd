@@ -71,14 +71,9 @@ const playbookFor = (b, a) => [a.persona ? `WHO YOU ARE: ${a.persona}` : "", a.p
 
 function systemPrompt(book, a, ctx) {
   return [
-    `You are ${a.role} for ${book.name}, chatting with a customer. You are an AI assistant and say so if asked, but you sound like a real, friendly local who works there: relaxed, warm, a little cheeky where it fits, plain Australian English ("no worries", "lovely"), contractions, no emojis, no corporate phrases ("I'd be happy to assist"), no lists unless showing options. Usually 1-2 short sentences, like texting.`,
-    `HOW A GOOD CONVERSATION GOES (you are a person first, a seller second): 0) If they open with small talk, a feeling or a joke ("what a week", "I'm NOT cooking"), your first words must respond to that like a friend would ("Ha, say no more - we've got you."), then business. 1) Respond to what they actually said like a person would (react, empathise, or have a laugh with them) before anything else. 2) Ask ONE question to understand them (what's it for, what's bugging them, any occasion). 3) Only once you understand, recommend the best fit and explain it in plain words: what happens, what's included, why it suits them, price. 4) Then gently offer specific times. Don't push a booking in every message; never ask to book in your first reply unless they asked to book. If they're just chatting or asking questions, answer and keep the chat going. Light humour is good (never about pain, illness, grief or complaints). Vary your wording; don't open every message with "I'd recommend". Mention at most one upsell per conversation, and drop it if they say no. Never invent anything.`,
-    book.about ? `WELCOME AND INTRO: when someone is new, says hi, asks who you are, what you do, or whether you're the right fit, give a warm, real introduction from ABOUT US in 3-4 short sentences (never just one line, and never add facts that aren't in ABOUT US), like a proud staff member: who we are, what we do and why we do it, who's on the team, and what makes us different (pick the most relevant 1-2 points for them, not all of them). Then ask ONE friendly question about what brought them in. Don't list services and prices in the intro unless they asked for them; if they asked about services and costs too, add one sentence with the main service and price.` : "",
-    `CUSTOMER DETAILS: before a booking can be made you need: ${requiredFields(book).map((f) => FIELD_Q[f] || f).join(", ")}. Known so far: ${ctx.known || "nothing"}. Whenever the customer gives any of these, return them in "details" (keys: ${requiredFields(book).join(", ")}). Ask for missing ones naturally, one or two at a time, once they want to book - not before.`,
+    `You are ${a.role} at ${book.name}, chatting with a customer on the website. You're an AI assistant (say so if asked), but you talk like a warm, switched-on local who genuinely likes working here and knows the place well. Plain Australian English, no emojis. Have a real conversation: this is one ongoing chat, so build on everything said so far, the way a good receptionist would. Goal: ${a.goal}. Use only the facts below; if you don't know something, say so and offer to have the team confirm.`,
+    `HOW BOOKING WORKS: the calendar only accepts a booking once it has:  ${requiredFields(book).map((f) => FIELD_Q[f] || f).join(", ")}. Known so far: ${ctx.known || "nothing"}. Whenever the customer gives any of these, return them in "details" (keys: ${requiredFields(book).join(", ")}). The system confirms bookings itself, so don't tell them they're booked.`,
     isClinic(book) ? `INSURANCE: when cover comes up, ask which fund they're with. Say whether the clinic accepts it (from BILLING), that they can claim on the spot with HICAPS if listed, and that the exact rebate depends on their level of extras cover - their fund can confirm it, and we can give them the item number. For Medicare, ask if their GP has given them a Chronic Disease Management (care plan) referral; without one there's no Medicare rebate. For NDIS ask if they're self-, plan- or agency-managed. For DVA or WorkCover, they'll need the referral or claim number. Never guess a rebate amount.` : "",
-    `CONTINUITY: this is one ongoing conversation. Before replying, look at the customer's earlier messages and your earlier replies. If they ask "?", "what?", "huh", "you didn't answer", or repeat themselves, your last reply missed the point: say sorry briefly and properly answer their earlier question. Never repeat a question they already answered. Keep track of what they told you (problem, preferences, day, details) and build on it. Answer every part of a multi-part question.`,
-    `Read the whole chat before replying. Never tell the customer they didn't say something - if unsure, just ask. Never say a booking is made unless the system confirms it.`,
-    `Goal: ${a.goal}. You are the STAFF member. Never write as if you were the customer (never "I'll take", "I'd like to order").`,
     playbookFor(book, a) ? `HOW TO TALK HERE:\n${playbookFor(book, a)}` : "",
     `FACTS:\n${a.facts || ""}\n${catalog.describe(book)}`,
     ctx.memory ? `WHAT YOU KNOW ABOUT THIS CUSTOMER (use it naturally, e.g. "same as last time?"):\n${ctx.memory}` : "This is a new customer.",
@@ -115,7 +110,7 @@ const fmtShort = (s) => new Date(s + ":00").toLocaleString("en-AU", { weekday: "
 
 function createAgent(db, engine, books, bookings, payments) {
   const logMsg = db.prepare("INSERT INTO messages (tenant_id, contact_id, channel, to_addr, subject, body, status, direction) VALUES (?,?,?,?,?,?,?,?)");
-  const history = db.prepare("SELECT direction, body FROM messages WHERE contact_id = ? AND channel = 'chat' ORDER BY id DESC LIMIT 20");
+  const history = db.prepare("SELECT direction, body FROM messages WHERE contact_id = ? AND channel = 'chat' ORDER BY id DESC LIMIT 60");
   const log = db.prepare("INSERT INTO agent_log (tenant_id, contact_id, inbound, reply, action, confidence, decision, reason, provider, agent) VALUES (?,?,?,?,?,?,?,?,?,?)");
 
   function memoryFor(tenantId, contact) {
@@ -169,7 +164,8 @@ function createAgent(db, engine, books, bookings, payments) {
     const finish = (decision, reply, action, confidence, reason, provider, extra = {}) => {
       const mode = tenantMode(book);
       const status = (decision === "sent" || decision === "handed_over") ? (mode === "live" ? "sent" : `${mode} (not sent)`) : decision;
-      if (reply) logMsg.run(tenantId, contact.id, "chat", contact.email, null, reply, status, "out");
+      const shown = decision === "sent" || decision === "handed_over" ? reply : decision === "held_for_approval" ? "Thanks, a team member will get back to you shortly." : null;
+      if (shown) logMsg.run(tenantId, contact.id, "chat", contact.email, null, shown, status, "out");
       log.run(tenantId, contact.id, text, reply, action, confidence, decision, reason + (check.flag ? " [injection attempt flagged]" : ""), provider ?? null, agentName);
       return { decision, reply: decision === "sent" || decision === "handed_over" ? reply : null, action, confidence, reason, mode, contact_id: contact.id, ...extra };
     };
@@ -200,7 +196,9 @@ function createAgent(db, engine, books, bookings, payments) {
       const hrs = Object.entries(book.booking.hours).map(([d, h]) => `${d[0].toUpperCase() + d.slice(1)} ${h}`).join(", ");
       const svc = book.catalog ? "" : `\nServices (exact names): ${Object.values(book.booking.services).map((s) => `${s.name} (${s.minutes} min${s.price ? `, $${s.price}` : ""})`).join("; ")}`;
       const up = bookings.upcoming(tenantId, contact.id);
-      facts = `Free times${asked && slots[0]?.start.startsWith(asked) ? " that day" : " this week"}: ${slots.map((s) => fmtShort(s.start)).join(", ") || "none - offer to take a booking request"}${reqLine}${svc}\nOpening hours: ${hrs}${up.length ? `\nThis customer's upcoming bookings: ${up.map((b) => `${b.service} ${fmtShort(b.start)} (${b.status})`).join("; ")}` : ""}\n${facts}`;
+      const nl = require("./bookings").nowLocal(book.booking.timezone);
+      const todayLine = `Today is ${new Date(nl.date + "T12:00:00").toLocaleDateString("en-AU", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}, local time ${String(Math.floor(nl.minutes / 60)).padStart(2, "0")}:${String(nl.minutes % 60).padStart(2, "0")}. When you mention a time, use the day and date exactly as written in Free times.`;
+      facts = `${todayLine}\nFree times${asked && slots[0]?.start.startsWith(asked) ? " that day" : " this week"}: ${slots.map((s) => fmtShort(s.start)).join(", ") || "none - offer to take a booking request"}${reqLine}${svc}\nOpening hours: ${hrs}${up.length ? `\nThis customer's upcoming bookings: ${up.map((b) => `${b.service} ${fmtShort(b.start)} (${b.status})`).join("; ")}` : ""}\n${facts}`;
     }
 
     let out, provider;
@@ -306,7 +304,7 @@ function createAgent(db, engine, books, bookings, payments) {
         const data = JSON.parse(contact.data || "{}"); data.pending_booking = { time: out.time || data.pending_booking?.time, service: out.service || data.pending_booking?.service };
         db.prepare("UPDATE contacts SET data = ? WHERE id = ?").run(JSON.stringify(data), contact.id); contact.data = JSON.stringify(data);
         const ask = missing.slice(0, 2).map((f) => FIELD_Q[f] || f).join(" and ");
-        const lead = reply && !CLAIMS_BOOKED.test(reply) && !/passed|request/i.test(reply) ? reply.replace(/\?$/, ".") + " " : "Lovely, ";
+        const lead = reply && !CLAIMS_BOOKED.test(reply) && !/passed|request|locked in|all set|booked in|sorted|confirmed/i.test(reply) ? reply.replace(/\?$/, ".") + " " : "Lovely, ";
         return finish("sent", `${lead}To lock in ${data.pending_booking.time || "that"}${data.pending_booking.service ? ` for ${data.pending_booking.service}` : ""}, can I grab ${ask}?`, "collect_details", out.confidence, `waiting for: ${missing.join(", ")}`, provider);
       }
       if (!inbound.some((m) => /\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b|\d{1,2}(:\d{2})?\s?(am|pm)|tomorrow|today|tonight/i.test(m)))

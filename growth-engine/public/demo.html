@@ -24,7 +24,7 @@
 <div class="chips" id="chips"></div>
 <form id="f"><input id="t" placeholder="Ask about hours, prices, booking..." autocomplete="off"><button>Send</button></form>
 </div><script>
-const tenant = location.pathname.split("/").pop(), email = "visitor-" + Math.random().toString(36).slice(2) + "@demo.invalid";
+const tenant = location.pathname.split("/").pop(), email = localStorage.getItem("ge_visitor") || (() => { const e = "visitor-" + Math.random().toString(36).slice(2) + "@demo.invalid"; localStorage.setItem("ge_visitor", e); return e; })();
 const log = document.getElementById("log");
 const add = (cls, text) => { const d = document.createElement("div"); d.className = "m " + cls;
   for (const part of String(text).split(/(https?:\/\/\S+)/)) { if (/^https?:/.test(part)) { const a = document.createElement("a"); a.href = part.replace(/[.,)]$/, ""); a.target = "_blank"; a.textContent = "Open link"; a.style.color = "inherit"; d.appendChild(a); } else d.appendChild(document.createTextNode(part)); }
@@ -33,7 +33,11 @@ const buttons = (opts) => { const w = document.createElement("div"); w.className
 fetch("/demo-info/" + tenant).then(r => r.json()).then(i => {
   document.getElementById("title").textContent = i.name; document.title = i.name + " - receptionist demo";
   if (i.from_website) document.getElementById("note").textContent = "Demo built from this business's public website to show what a receptionist could do for them. Not affiliated with or endorsed by the business. Nothing you type is sent to them.";
-  add("ai", `Hi, welcome to ${i.name.replace(/ \(demo\)$/, "")}! I'm the AI receptionist. Ask me anything about us, what we do and what it costs, or I can find you a time.`);
+  fetch(`/c/${tenant}/history?visitor=${encodeURIComponent(email)}`).then(r => r.json()).then(past => {
+    if (past.length) { for (const m of past) add(m.direction === "in" ? "me" : "ai", m.body); return; }
+    add("ai", `Hi, welcome to ${i.name.replace(/ \(demo\)$/, "")}! I'm the AI receptionist. Ask me anything about us, what we do and what it costs, or I can find you a time.`);
+  });
+  const reset = document.createElement("button"); reset.textContent = "Start a new chat"; reset.onclick = () => { localStorage.removeItem("ge_visitor"); location.reload(); }; document.getElementById("chips").appendChild(reset);
   for (const q of ["What do you offer?", "What are your hours?", "Can I book an appointment?", "How much does it cost?"]) {
     const b = document.createElement("button"); b.textContent = q; b.onclick = () => send(q); document.getElementById("chips").appendChild(b);
   }

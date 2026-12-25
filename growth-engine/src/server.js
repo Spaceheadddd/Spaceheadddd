@@ -105,6 +105,13 @@ function createApp({ db = open(), tenantsDir = path.join(__dirname, "..", "tenan
     return c.json({ reply: r.reply || "Thanks, a team member will get back to you shortly.", decision: r.decision, options: r.options, payment_url: r.payment_url });
   });
 
+  // Demo chat history so a visitor's conversation survives a reload (anonymous demo visitors only, never real customers).
+  app.get("/c/:tenant/history", (c) => {
+    const v = String(c.req.query("visitor") || "").toLowerCase();
+    if (!/^visitor-[a-z0-9]+@demo\.invalid$/.test(v)) return c.json([]);
+    const k = db.prepare("SELECT id FROM contacts WHERE tenant_id = ? AND email = ?").get(c.req.param("tenant"), v);
+    return c.json(k ? db.prepare("SELECT direction, body FROM messages WHERE contact_id = ? AND channel = 'chat' ORDER BY id").all(k.id) : []);
+  });
   // Demo receptionist pages (one per business built from its website).
   const demoHtml = require("fs").readFileSync(path.join(__dirname, "..", "public", "demo.html"), "utf8");
   // Test console: list of sample businesses, chat links, staff screen.
