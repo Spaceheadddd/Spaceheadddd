@@ -86,6 +86,8 @@ async function build(url, { name, niche = "general", db, outDir = path.join(__di
   const book = {
     tenant: slug, name, niche, mode: "test", source_site: home.url, built_at: new Date().toISOString(),
     agents: { receptionist: { preset: "receptionist", facts } },
+    ...(x.prices.length < 3 || /restaurant|cafe/.test(niche || "") ? { catalog: "sample" } : {}),
+    ...(/restaurant|cafe/.test(niche || "") ? { ordering: { pickup: true, dine_in: true, delivery: true, delivery_fee: 6, min_order: 30, prep_minutes: 25 }, payments_enabled: true } : {}),
     states: ["new", "captured", "chatting", "booked", "completed", "lost"],
     templates: { booking_request: { subject: "Booking request received, {{name}}", body: "Thanks {{name}}, we've noted {{time}}. The team will confirm shortly." } },
     events: { "booking.created": [{ set_state: "booked" }, { send: "booking_request" }], "agent.handover": [{ set_state: "chatting" }] },

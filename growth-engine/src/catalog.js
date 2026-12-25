@@ -50,7 +50,52 @@ const SAMPLES = {
       { id: "initial", name: "Initial assessment", price: 95, minutes: 45, benefits: ["full assessment of the problem", "a clear treatment plan", "hands-on treatment in the first session"] },
       { id: "standard", name: "Standard consultation", price: 80, minutes: 30 },
       { id: "extended", name: "Extended consultation", price: 110, minutes: 60 } ] } ],
+  hair: [
+    { name: "Cuts & styling", items: [
+      { id: "womens_cut", name: "Women's cut & blow-dry", price: 85, minutes: 60, description: "Consult, wash, cut and blow-dry finish", best_for: "a refresh or a new shape" },
+      { id: "mens_cut", name: "Men's cut", price: 40, minutes: 30 },
+      { id: "blowdry", name: "Blow-dry", price: 55, minutes: 45, best_for: "events, weekends, just because" } ] },
+    { name: "Colour", items: [
+      { id: "regrowth", name: "Regrowth colour", price_from: 110, minutes: 90, description: "Roots touched up to match" },
+      { id: "foils", name: "Half head foils", price_from: 160, minutes: 120, description: "Brightening highlights with toner", includes: ["toner", "treatment", "blow-dry"] },
+      { id: "balayage", name: "Balayage", price_from: 260, minutes: 180, description: "Soft, hand-painted, lived-in colour that grows out gently", best_for: "low-maintenance colour", feel: "a big but natural change" },
+      { id: "colour_consult", name: "Colour consultation + strand test", price: 0, minutes: 15, description: "Free chat and strand test before big colour changes" } ] } ],
+  brows: [
+    { name: "Brows", items: [
+      { id: "brow_shape", name: "Brow wax & shape", price: 30, minutes: 20 },
+      { id: "brow_tint", name: "Brow shape + tint", price: 45, minutes: 30, description: "Shape plus tint for fuller-looking brows", feel: "quick, lasts 3-4 weeks" },
+      { id: "brow_lami", name: "Brow lamination", price: 85, minutes: 45, description: "Brushed-up, fluffy, set-in-place brows", includes: ["lamination", "shape", "tint", "nourishing serum"], best_for: "unruly or sparse brows", feel: "lasts 6-8 weeks" } ] },
+    { name: "Lashes", items: [
+      { id: "lash_lift", name: "Lash lift + tint", price: 90, minutes: 60, description: "Lifts and darkens your natural lashes", feel: "no extensions, lasts 6-8 weeks", best_for: "low-maintenance lashes" },
+      { id: "classic_ext", name: "Classic lash extensions (full set)", price: 140, minutes: 90, options: [{ name: "Infill (2-3 weeks)", price: 70 }] } ] } ],
+  dental: [
+    { name: "General", items: [
+      { id: "checkup", name: "Check-up, scale & clean", price: 230, minutes: 45, description: "Exam, clean, polish, and x-rays if needed", benefits: ["usually covered by health fund extras, often with little or no gap"] },
+      { id: "emergency", name: "Emergency appointment", price_from: 120, minutes: 30, description: "Same-day where possible for pain or a broken tooth" },
+      { id: "kids", name: "Children's check-up", price: 0, minutes: 30, description: "Eligible children may be covered by the Child Dental Benefits Schedule (CDBS)" } ] },
+    { name: "Cosmetic", items: [
+      { id: "whitening", name: "Teeth whitening", price_from: 450, minutes: 60 },
+      { id: "consult", name: "Cosmetic consultation", price: 0, minutes: 20 } ] } ],
+  vet: [
+    { name: "Appointments", items: [
+      { id: "consult", name: "Consultation", price: 95, minutes: 20, description: "Full check over and a chat about any concerns" },
+      { id: "vaccination", name: "Vaccination + health check", price: 110, minutes: 20, description: "Annual vaccination with a nose-to-tail check" },
+      { id: "puppy", name: "Puppy/kitten first visit", price: 80, minutes: 30, includes: ["first vaccination", "microchip check", "diet and training tips"] },
+      { id: "desex", name: "Desexing (admit and pick up same day)", price_from: 300, minutes: 30, description: "Pre-anaesthetic chat at drop-off" },
+      { id: "dental", name: "Pet dental assessment", price: 70, minutes: 20 } ] } ],
   restaurant: [
+    { name: "Mains", items: [
+      { id: "burger", name: "Classic beef burger", price: 22, description: "Wagyu patty, cheddar, pickles, house sauce, brioche bun", options: [{ name: "Add bacon", price: 4 }, { name: "Gluten-free bun", price: 3 }] },
+      { id: "fish", name: "Beer-battered fish and chips", price: 26, description: "Local flathead, chips, salad, tartare" },
+      { id: "tacos", name: "Pulled pork tacos (3)", price: 21, description: "Slaw, chipotle mayo, pickled onion" },
+      { id: "veg_bowl", name: "Roast veg and halloumi bowl", price: 20, description: "Vegetarian, gluten-free" },
+      { id: "pizza", name: "Margherita pizza", price: 19, options: [{ name: "Gluten-free base", price: 4 }, { name: "Extra mozzarella", price: 3 }] } ] },
+    { name: "Sides and drinks", items: [
+      { id: "chips", name: "Chips with aioli", price: 9 },
+      { id: "salad", name: "Garden salad", price: 8 },
+      { id: "soft", name: "Soft drink", price: 5 },
+      { id: "brownie", name: "Chocolate brownie with ice cream", price: 12 } ] },
+    { name: "Group menu", items: [{ id: "banquet", name: "Share banquet (per person, min 4)", price: 49, description: "Chef's selection of 5 share plates plus dessert" }] },
     { name: "Bookings", items: [
       { id: "table", name: "Table booking", price: 0, minutes: 90 },
       { id: "group", name: "Group booking (8+)", price: 0, minutes: 120, description: "Set menu available" } ] } ],
@@ -63,7 +108,7 @@ const SAMPLE_FAQS = {
 };
 
 function sampleFor(niche) {
-  const k = /barber|hair/.test(niche) ? "barber" : /beauty|skin|salon/.test(niche) ? "beauty" : /spa|wellness|massage/.test(niche) ? "spa" : /clinic|physio|podiat|chiro|health|dental|vet/.test(niche) ? "clinic" : /restaurant|cafe/.test(niche) ? "restaurant" : "barber";
+  const k = /barber/.test(niche) ? "barber" : /hair/.test(niche) ? "hair" : /brow|lash/.test(niche) ? "brows" : /dent/.test(niche) ? "dental" : /vet|animal/.test(niche) ? "vet" : /beauty|skin|salon/.test(niche) ? "beauty" : /spa|wellness|massage/.test(niche) ? "spa" : /clinic|physio|podiat|chiro|health|dental|vet/.test(niche) ? "clinic" : /restaurant|cafe/.test(niche) ? "restaurant" : "barber";
   return { sample: true, currency: "AUD", categories: SAMPLES[k] };
 }
 

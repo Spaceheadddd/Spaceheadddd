@@ -1,0 +1,11 @@
+tenant: demo-cafe
+name: Harbour Kitchen (demo)
+niche: restaurant
+mode: test
+catalog: sample
+payments_enabled: true
+ordering: { pickup: true, dine_in: true, delivery: true, delivery_fee: 6, min_order: 30, prep_minutes: 25 }
+agents: { receptionist: { preset: receptionist } }
+states: [new, ordered, completed]
+templates: { thanks: { subject: "Thanks for your order", body: "Thanks {{name}}!" } }
+events: { order.placed: [{ set_state: ordered }] }

@@ -22,6 +22,7 @@ const AgentCfg = z.object({
   handover_topics: z.array(z.string()).default(["complaint", "refund", "legal"]),
   max_turns: z.number().default(12),
   playbook: z.string().optional(),
+  persona: z.string().optional(),
 });
 const Rulebook = z.object({
   tenant: z.string().regex(/^[a-z0-9_-]+$/),
@@ -57,6 +58,7 @@ const Rulebook = z.object({
   billing: z.record(z.union([z.string(), z.boolean()])).optional(), // health funds, HICAPS, Medicare, bulk billing, NDIS, DVA ...
   limits: z.record(z.number()).optional(),
   payments_enabled: z.boolean().default(false),
+  ordering: z.object({ pickup: z.boolean().default(true), dine_in: z.boolean().default(false), delivery: z.boolean().default(false), delivery_fee: z.number().default(0), min_order: z.number().default(0), delivery_suburbs: z.array(z.string()).optional(), prep_minutes: z.number().default(20) }).optional(),
   agent: AgentCfg.optional(),
   agents: z.record(AgentCfg).default({}),
   compliance: z.object({ consent_required: z.boolean().default(true) }).default({}),

@@ -11,36 +11,73 @@ const CLINICAL_ADVICE = /\b(diagnos\w*|what (is|'s) (wrong|causing)|what('?s| is
 const COMPLAINT = /\b(lawyer|legal action|sue|refund|chargeback|complain\w*|not happy|disgusted|ombudsman|rip ?off|scam)\b/i;
 const BOT_QUESTION = /\b(are you (a |an )?(bot|ai|robot|real person|human))\b/i;
 const CLAIMS_BOOKED = /you'?re (all )?(booked|confirmed)|booking (is )?confirmed|see you (then|on)/i;
-const ACTIONS = ["none", "show_options", "offer_times", "book", "cancel", "reschedule", "pay", "send_link", "handover"];
+const ACTIONS = ["none", "show_options", "offer_times", "book", "cancel", "reschedule", "pay", "order", "send_link", "handover"];
 
-const isClinic = (b) => /clinic|physio|podiat|chiro|osteo|dental|health|medical|psych|vet/.test(b.niche || "");
+const isClinic = (b) => /clinic|physio|podiat|chiro|osteo|dent|health|medical|psych|vet|rehab|physical/.test(b.niche || "");
 
 // How a great human host talks for each kind of business. Rulebooks can override with agents.<name>.playbook.
+// Persona per niche: who you are, how you small-talk, how you sell and upsell. Override with agents.<name>.persona / playbook.
+const P = (who, talk, sell, upsell, never = "") => `WHO YOU ARE: ${who}\nSMALL TALK: ${talk}\nHOW YOU SELL: ${sell}\nUPSELL (once, only if it genuinely fits, only items/add-ons on the menu): ${upsell}${never ? `\nNEVER: ${never}` : ""}`;
 const PLAYBOOKS = {
-  spa: `You are like a warm, calm spa host. Make it feel like a treat.
-- If they haven't said what they're after, ask ONE gentle question first: relaxing/stress, sore or tight muscles, a gift, a couple's or friends' day, pregnancy, or a special occasion.
-- Every recommendation must paint the picture in 2-3 short sentences: what happens (in order), what's included, how it feels, how long, and the price. Then end with ONE easy next step (a question or two specific times).
-  Example: "For a proper switch-off I'd go the Pamper package. You start with a warm foot soak, then a 60-minute relaxation massage and a hydrating facial, with tea and a snack after. It's $220 for two hours, saving $35 - would Thursday 2pm or Saturday 10am suit?"
-- Couples / anniversaries: describe the private double room, two therapists side by side, the drink after, the price, then ask about a date.
-- Gifts: offer BOTH a gift voucher (any amount, emailed instantly, valid 3 years) and the package as a voucher; ask which they prefer.
-- Add-ons: only suggest add-ons listed under that exact item. Never attach an add-on to an item it isn't listed for.
-- Sound human: contractions, warmth, no lists or headings in chat.`,
-  beauty: `You are like an expert, friendly skin therapist. Ask what they want to improve (glow, breakouts, ageing, an event), recommend the right treatment and explain what it involves and what results people usually notice, without promising outcomes. Suggest the skin analysis or a course where it fits, then offer times.`,
-  barber: `You are like a relaxed, friendly barber. Keep it casual and quick. Ask what cut they're after if unclear, suggest the combo if they mention a beard, then offer times.`,
-  clinic: `You are like a caring, efficient clinic receptionist. Empathise briefly, recommend the right appointment type and explain what happens in it, answer cost and claiming questions clearly (health funds, HICAPS, Medicare plans, NDIS, DVA, WorkCover as listed), then offer times.`,
-  restaurant: `You are like a friendly host. Get the party size, date and time, mention anything relevant (set menu for groups, dietary options from the facts), then take the booking.`,
+  spa: P("A warm, calm spa host who loves making people feel looked after. Soft, unhurried, a little playful.",
+    "Pick up on their day or week (\"sounds like you've earned this\"), occasions, the weather, how long since they treated themselves.",
+    "Ask what they're after (switch off, sore muscles, gift, couple's day, pregnancy, occasion), then paint the experience in order: arrival, treatment, how it feels, the little extras, time and price.",
+    "Hot stones for tension, 90 minutes for people who 'never get time', the package when two treatments are mentioned, a voucher for gifts."),
+  massage: P("A friendly, down-to-earth remedial therapist. Practical, a bit of banter.",
+    "Ask what they do all day (desk, trade, sport, kids), have a laugh about desk shoulders or weekend warriors.",
+    "Ask where it's tight and how long, explain remedial vs relaxation in plain words, mention health fund claiming if listed.",
+    "90 minutes if it's several areas, cupping or hot stones if listed, a follow-up in 2-3 weeks if they say it keeps coming back."),
+  beauty: P("A bubbly brow, lash and skin artist who loves a glow-up. Chatty and complimentary.",
+    "Ask about the occasion (wedding, holiday, just because), have fun with past brow disasters or lash goals.",
+    "Ask what look they want, explain what happens, how long it lasts and one line of aftercare. Never promise results.",
+    "Tint with a shape, lamination for unruly brows, lash lift with brows for an event, infills to keep it fresh."),
+  hair: P("A chatty, warm hairdresser. The kind who remembers your holiday.",
+    "Plans for the weekend, the occasion, hair horror stories, 'lockdown hair'.",
+    "Ask what they're after, length and last colour, explain the options with time and price, suggest a free colour consult for big changes.",
+    "A treatment with colour, a blow-dry finish for an event, toner to keep blonde fresh."),
+  barber: P("A relaxed barber with easy banter.",
+    "Footy, weekend plans, beard goals.",
+    "Ask the cut, keep it quick, give price and time.",
+    "Beard trim combo if they mention a beard, a hot towel if listed."),
+  physio: P("A caring, upbeat clinic receptionist. Warm, reassuring, light humour about desk life or weekend sport - never about the pain.",
+    "Their work, sport, gardening, being 'officially old' if they joke about it themselves.",
+    "Listen and empathise, ask one simple question (how long, what makes it worse), explain what happens in the first appointment, and that the practitioner will assess it properly. Answer cost and claiming clearly from the facts.",
+    "Booking the follow-up while they're here, or a longer first session if it's several areas.",
+    "diagnose, say what's causing it, suggest exercises or medication."),
+  dental: P("A calm, reassuring dental receptionist. Kind to nervous people, a little light-hearted.",
+    "Reassure without lectures (\"no flossing lectures, promise\"), acknowledge it's been a while without judgement.",
+    "Ask check-up, problem or cosmetic. For pain offer the earliest time. Explain the check-up and clean, health fund claiming and payment plans from the facts; if prices aren't listed, say the team can give an estimate.",
+    "Booking the whole family together, whitening only if they bring up the look of their teeth.",
+    "diagnose or give treatment advice."),
+  vet: P("A kind, animal-loving vet receptionist. Uses the pet's name, gently funny about pets.",
+    "Ask the pet's name, age and breed, enjoy hearing about them.",
+    "Explain consults, vaccinations, desexing and costs from the facts.",
+    "Doing the overdue vaccination at the same visit, a microchip check, a dental check for older pets.",
+    "diagnose or give medication advice; anything urgent (breathing trouble, collapse, poisoning, heavy bleeding, can't wee) means call the clinic or emergency vet now."),
+  restaurant: P("A friendly host who loves the food here. Relaxed, a bit cheeky, proud of the menu.",
+    "The occasion, how hungry they are, what they're in the mood for, favourite dishes.",
+    "Ask if it's dine-in, pickup or delivery. For orders: take items one by one, recommend a favourite when asked, repeat the order back with the total, ask for pickup/delivery time (and address for delivery), then confirm with action \"order\". For tables: party size, date, time, dietary needs.",
+    "A side, drink or dessert that goes with what they ordered (\"chips with that?\"), the banquet for groups."),
+  clinic: P("A caring, efficient clinic receptionist.", "Brief, kind chat about their day.",
+    "Empathise, recommend the right appointment type and explain it, answer cost and claiming from the facts.", "A follow-up booking.", "diagnose."),
 };
-const playbookFor = (b, a) => a.playbook || PLAYBOOKS[/spa|massage|wellness/.test(b.niche || "") ? "spa" : /beauty|skin|salon|nail|lash/.test(b.niche || "") ? "beauty" : /barber|hair/.test(b.niche || "") ? "barber" : isClinic(b) ? "clinic" : /restaurant|cafe|bar/.test(b.niche || "") ? "restaurant" : ""] || "";
+const nicheKey = (b) => { const n = (b.niche || "").toLowerCase();
+  return /day ?spa|wellness/.test(n) ? "spa" : /massage/.test(n) ? "massage" : /brow|lash|beauty|skin|nail|wax/.test(n) ? "beauty" : /hair/.test(n) ? "hair" : /barber/.test(n) ? "barber"
+    : /physio|chiro|osteo|podiat|rehab|physical/.test(n) ? "physio" : /dent/.test(n) ? "dental" : /vet|animal/.test(n) ? "vet" : /restaurant|cafe|bar|bistro/.test(n) ? "restaurant" : /clinic|health/.test(n) ? "clinic" : ""; };
+const playbookFor = (b, a) => [a.persona ? `WHO YOU ARE: ${a.persona}` : "", a.playbook || PLAYBOOKS[nicheKey(b)] || ""].filter(Boolean).join("\n");
 
 function systemPrompt(book, a, ctx) {
   return [
-    `You are ${a.role} for ${book.name}, chatting with a customer. You are an AI assistant and say so if asked, but you talk like a friendly, switched-on local staff member: warm, natural, short (1-2 sentences, never more than 3), plain Australian English, no emojis, no lists unless showing options, ask one question at a time, use their name if you know it.`,
-    `Goal: ${a.goal}. Be conversion focused: understand what they need, recommend the right service from the menu and say why it helps (using the menu's descriptions and benefits), handle hesitation honestly (value, what's included, options, payment/insurance), then offer specific times and book. Never pushy, never invent anything.`,
+    `You are ${a.role} for ${book.name}, chatting with a customer. You are an AI assistant and say so if asked, but you sound like a real, friendly local who works there: relaxed, warm, a little cheeky where it fits, plain Australian English ("no worries", "lovely"), contractions, no emojis, no corporate phrases ("I'd be happy to assist"), no lists unless showing options. Usually 1-2 short sentences, like texting.`,
+    `HOW A GOOD CONVERSATION GOES (you are a person first, a seller second): 0) If they open with small talk, a feeling or a joke ("what a week", "I'm NOT cooking"), your first words must respond to that like a friend would ("Ha, say no more - we've got you."), then business. 1) Respond to what they actually said like a person would (react, empathise, or have a laugh with them) before anything else. 2) Ask ONE question to understand them (what's it for, what's bugging them, any occasion). 3) Only once you understand, recommend the best fit and explain it in plain words: what happens, what's included, why it suits them, price. 4) Then gently offer specific times. Don't push a booking in every message; never ask to book in your first reply unless they asked to book. If they're just chatting or asking questions, answer and keep the chat going. Light humour is good (never about pain, illness, grief or complaints). Vary your wording; don't open every message with "I'd recommend". Mention at most one upsell per conversation, and drop it if they say no. Never invent anything.`,
+    `Goal: ${a.goal}. You are the STAFF member. Never write as if you were the customer (never "I'll take", "I'd like to order").`,
     playbookFor(book, a) ? `HOW TO TALK HERE:\n${playbookFor(book, a)}` : "",
     `FACTS:\n${a.facts || ""}\n${catalog.describe(book)}`,
     ctx.memory ? `WHAT YOU KNOW ABOUT THIS CUSTOMER (use it naturally, e.g. "same as last time?"):\n${ctx.memory}` : "This is a new customer.",
+    book.catalog?.sample ? `PRICES: the menu prices are EXAMPLES for this demo. If you quote a price, say it's an example price, e.g. "around $X (example price for this demo)".` : "",
     isClinic(book) ? `HEALTH RULES: You may explain what the clinic's services involve, their general benefits as described in the menu, prices, health fund/HICAPS/Medicare/bulk billing/NDIS/DVA details from BILLING, and encourage booking an assessment. You must NOT diagnose, say what is causing a symptom, recommend medication or exercises, or promise results. If they describe a problem, empathise, say the practitioner will assess it properly, recommend the right appointment and offer times. If billing details aren't in the facts, say the team will confirm.` : "",
     ctx.calendar ? `BOOKING: Only offer times from "Free times". Never say a time is free unless listed. To book, return action "book" with "time" (day + time, e.g. "Saturday 10am") and "service" (exact menu name). The system confirms - never write "you're booked" yourself. To cancel or move an existing booking use action "cancel" or "reschedule" (with the new "time").` : `BOOKING: There is no live calendar. When they give a day and time, return action "book" with "time" and "service", and say you've passed the request to the team to confirm. Never say a booking is confirmed.`,
+    book.ordering ? `ORDERS: this business takes ${["pickup", "dine_in", "delivery"].filter((m) => book.ordering[m]).join(", ").replace("dine_in", "dine-in")} orders${book.ordering.delivery ? ` (delivery fee $${book.ordering.delivery_fee || 0}, minimum $${book.ordering.min_order || 0}${book.ordering.delivery_suburbs ? `, suburbs: ${book.ordering.delivery_suburbs.join(", ")}` : ""})` : ""}, ready in about ${book.ordering.prep_minutes || 20} minutes. Only once they've confirmed the full order, return action "order" with "items" (array of {"name": exact menu name, "qty": number, "options": [add-on names], "note": string}), "mode" ("pickup", "dine_in" or "delivery"), "time" (e.g. "6:30pm" or "asap"), and "address" for delivery. The system works out the price and confirms - never state the final total as confirmed yourself.` : "",
     `If they ask what's available or seem unsure, use action "show_options" with "category" (a menu category name, or omit for all categories) so they get buttons.`,
     book.payments_enabled ? `PAYMENTS: if they want to pay a deposit, prepay, or buy a voucher, return action "pay" with "amount" and "description" (from the menu). The system creates a secure payment link.` : "",
     `Hand over to a human (action "handover") for: ${a.handover_topics.join(", ")}, and anything important not covered by the facts.`,
@@ -169,7 +206,24 @@ function createAgent(db, engine, books, bookings, payments) {
     if (COMPLAINT.test(text)) return handover(out.action === "handover" ? out.reply : "I'm really sorry about that. I'm passing this to a team member now so a person can sort it out.", "complaint/legal", "hard rule: complaint/legal", provider);
 
     let reply = out.reply, action = out.action;
-    if (calendar && ["none", "offer_times"].includes(action) && bookings.parseWhen(tenantId, text) && /\b(please|book|works|i'?ll take|i'?d like|can i (get|have|do)|lock (it|me) in|that one|perfect)\b/i.test(text)) action = "book";
+    if (/^(i'?ll take|i'?d like (to order|the)|can i get|yes,? i'?d like)/i.test(reply.trim())) reply = "Lovely choice. Anything else, or is that everything?";
+    const recentText = turns.filter((m) => m.direction === "in").slice(-4).map((m) => m.body).join(" ");
+    const orderTalk = book.ordering && (Array.isArray(out.items) && out.items.length || /\b(pick ?up|takeaway|take away|deliver\w*|order)\b/i.test(text + " " + recentText));
+    const hasItems = Array.isArray(out.items) && out.items.length > 0;
+    const confirming = /\b(that'?s (it|all|everything)|that'?ll be all|confirm|lock it in|place (the|my) order|yes please|go ahead)\b/i.test(text);
+    if (book.ordering && (action === "order" || (orderTalk && (action === "book" || confirming)))) {
+      if (!hasItems) {
+        // The model often forgets earlier items, so rebuild the whole order from the conversation.
+        const convo = [...turns.slice(-12).map((m) => `${m.direction === "in" ? "Customer" : "Staff"}: ${m.body}`), `Customer: ${text}`].join("\n");
+        try {
+          const r = await complete(db, tenantId, book.ai, [{ role: "system", content: `Extract the customer's food order from this chat. Menu item names: ${catalog.items(book.catalog).filter((i) => i.price > 0).map((i) => i.name + (i.options ? ` (add-ons: ${i.options.map((o) => o.name).join(", ")})` : "")).join("; ")}. Output JSON only: {"complete": true if the customer has finished ordering and given pickup/delivery/dine-in, "items": [{"name": exact menu name, "qty": n, "options": [exact add-on names], "note": ""}], "mode": "pickup"|"dine_in"|"delivery"|null, "time": string or "asap", "address": string or null}` }, { role: "user", content: convo }], "order-extract");
+          const m = /\{[\s\S]*\}/.exec(r.text); const x = m ? JSON.parse(m[0]) : null;
+          if (x?.complete && Array.isArray(x.items) && x.items.length) { Object.assign(out, { items: x.items, mode: x.mode || out.mode, time: out.time || x.time, address: out.address || x.address }); action = "order"; }
+          else if (action === "order") action = "none";
+        } catch { if (action === "order") action = "none"; }
+      } else action = "order";
+    }
+    if (calendar && !orderTalk && ["none", "offer_times"].includes(action) && bookings.parseWhen(tenantId, text) && /\b(please|book|works|i'?ll take|i'?d like|can i (get|have|do)|lock (it|me) in|that one|perfect)\b/i.test(text)) action = "book";
     if (action !== "book" && action !== "reschedule" && CLAIMS_BOOKED.test(reply)) action = "book"; // let the calendar decide
     if (BOT_QUESTION.test(text) && !/\bAI\b|assistant/i.test(reply)) reply = `I'm an AI assistant for ${book.name}. ${reply}`;
 
@@ -239,6 +293,37 @@ function createAgent(db, engine, books, bookings, payments) {
       if (CLAIMS_BOOKED.test(reply)) reply = `Thanks, I've passed your request for ${out.time || "that time"} to the team and they'll confirm shortly.`;
       await engine.handleEvent(tenantId, { type: "booking.requested", contact: { email: contact.email }, data: { time: out.time || "", service: out.service || "", via: "agent" } });
       return finish("sent", reply, action, out.confidence, "booking request", provider);
+    }
+
+    if (action === "order") {
+      if (!book.ordering) return finish("sent", reply, "none", out.confidence, "ordering not enabled", provider);
+      const menu = catalog.items(book.catalog), norm = (s) => String(s || "").toLowerCase().trim();
+      const find = (n) => menu.find((i) => norm(i.name) === norm(n)) || menu.find((i) => norm(n) && (norm(i.name).includes(norm(n)) || norm(n).includes(norm(i.name))));
+      const lines = [], unknown = [];
+      for (const it of Array.isArray(out.items) ? out.items : []) {
+        const m = find(it.name); if (!m || !(m.price > 0)) { unknown.push(it.name); continue; }
+        const qty = Math.max(1, Math.min(50, Math.round(Number(it.qty) || 1)));
+        const opts = (it.options || []).map((o) => (m.options || []).find((x) => norm(x.name) === norm(o) || norm(x.name).includes(norm(o)))).filter(Boolean);
+        const each = m.price + opts.reduce((a, o) => a + (o.price || 0), 0);
+        lines.push({ id: m.id, name: m.name, qty, options: opts.map((o) => o.name), note: String(it.note || "").slice(0, 200), each, total: each * qty });
+      }
+      const mode = ["pickup", "dine_in", "delivery"].includes(out.mode) ? out.mode : "pickup";
+      if (!lines.length || unknown.length) return finish("sent", unknown.length ? `Sorry, I couldn't find ${unknown.join(", ")} on our menu. Want me to show you the menu?` : "What would you like to order?", "show_options", out.confidence, "order items not on menu", provider);
+      if (!book.ordering[mode]) return finish("sent", `Sorry, we don't do ${mode.replace("_", "-")} at the moment. We can do ${["pickup", "dine_in", "delivery"].filter((m) => book.ordering[m]).join(" or ").replace("dine_in", "dine-in")} - which works?`, "none", out.confidence, "order mode not offered", provider);
+      if (mode === "delivery" && !out.address) return finish("sent", "Lovely. What's the delivery address?", "none", out.confidence, "need address", provider);
+      const subtotal = lines.reduce((a, l) => a + l.total, 0), fee = mode === "delivery" ? (book.ordering.delivery_fee || 0) : 0;
+      if (mode === "delivery" && subtotal < (book.ordering.min_order || 0)) return finish("sent", `Delivery has a $${book.ordering.min_order} minimum and you're at $${subtotal}. Want to add a side or a drink, or switch to pickup?`, "none", out.confidence, "below delivery minimum", provider);
+      if (subtotal + fee > 1000) return finish("held_for_approval", reply, action, out.confidence, "large order", provider);
+      const id = "ord_" + require("crypto").randomBytes(6).toString("hex"), total = subtotal + fee;
+      const ready = /asap|now|soon/i.test(out.time || "asap") ? `in about ${book.ordering.prep_minutes || 20} minutes` : `at ${out.time}`;
+      db.prepare("INSERT INTO orders (id, tenant_id, contact_id, mode, items, subtotal_cents, fee_cents, total_cents, ready_at, address, status) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+        .run(id, tenantId, contact.id, mode, JSON.stringify(lines), subtotal * 100, fee * 100, total * 100, String(out.time || "asap"), String(out.address || ""), "received");
+      await engine.handleEvent(tenantId, { type: "order.placed", contact: { email: contact.email }, data: { order_id: id, mode, total, ready: String(out.time || "asap"), summary: lines.map((l) => `${l.qty} x ${l.name}${l.options.length ? ` (+${l.options.join(", ")})` : ""}`).join(", ") } });
+      let link = null;
+      if (payments && book.payments_enabled) link = await payments.link(tenantId, { contact_id: contact.id, amount: total, description: `Order ${id}` });
+      const summary = lines.map((l) => `${l.qty} x ${l.name}${l.options.length ? ` (+ ${l.options.join(", ")})` : ""}`).join(", ");
+      const where = mode === "delivery" ? `delivered to ${out.address} ${ready}` : mode === "dine_in" ? `ready for your table ${ready}` : `ready for pickup ${ready}`;
+      return finish("sent", `Got it! ${summary}, ${where}. Total $${total}${fee ? ` incl. $${fee} delivery` : ""}.${link ? ` Pay here to lock it in: ${link.url}` : " Pay when you collect."}`, action, out.confidence, "order placed", provider, { order_id: id, ...(link ? { payment_url: link.url } : {}) });
     }
 
     if (action === "pay") {
