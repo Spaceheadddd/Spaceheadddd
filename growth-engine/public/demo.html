@@ -73,17 +73,37 @@ fetch("/demo-info/" + tenant).then(r => r.json()).then(i => {
     const b = document.createElement("button"); b.textContent = q; b.onclick = () => send(q); document.getElementById("chips").appendChild(b);
   }
 });
-async function send(text) {
-  add("me", text);
-  const dots = document.createElement("div"); dots.className = "m ai typing"; dots.innerHTML = "<span></span><span></span><span></span>"; log.appendChild(dots); dots.scrollIntoView({ block: "end" });
-  const started = Date.now();
-  const r = await fetch("/c/" + tenant, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, text, context: siteContext || undefined }) }).then(r => r.json());
-  await new Promise((ok) => setTimeout(ok, Math.max(0, 700 - (Date.now() - started))));
-  dots.remove();
-  add("ai", r.reply || r.error);
-  if (r.options && r.options.length) buttons(r.options);
-  if (r.forms && r.forms.length) forms(r.forms);
-  if (r.decision === "handed_over") { const d = document.createElement("div"); d.className = "tag"; d.textContent = "Passed to the team (in a live setup they'd get an alert)"; log.appendChild(d); }
+// One message at a time; anything typed while waiting is queued. Timeouts and server hiccups retry once, then offer "Try again".
+const queue = []; let busy = false;
+function send(text) { add("me", text); queue.push(text); if (!busy) pump(); }
+async function pump() {
+  busy = true;
+  while (queue.length) {
+    const text = queue.splice(0).join("\n"); // several quick messages go together, like a person reading them all
+    const dots = document.createElement("div"); dots.className = "m ai typing"; dots.innerHTML = "<span></span><span></span><span></span>"; log.appendChild(dots); dots.scrollIntoView({ block: "end" });
+    const started = Date.now(); let r = null;
+    for (let attempt = 0; attempt < 2 && !r; attempt++) {
+      try {
+        const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 40000);
+        const res = await fetch("/c/" + tenant, { method: "POST", signal: ctl.signal, headers: { "content-type": "application/json" }, body: JSON.stringify({ email, text, context: siteContext || undefined }) });
+        clearTimeout(to);
+        const j = await res.json().catch(() => null);
+        if (j && (res.ok || res.status < 500)) r = j; else if (attempt) r = null; else await new Promise((ok) => setTimeout(ok, 1500));
+      } catch { if (!attempt) await new Promise((ok) => setTimeout(ok, 1500)); }
+    }
+    await new Promise((ok) => setTimeout(ok, Math.max(0, 700 - (Date.now() - started))));
+    dots.remove();
+    if (!r) {
+      const d = el("div", { className: "m ai" }, ["Sorry, that didn't come through on my end. "]);
+      d.appendChild(el("button", { textContent: "Try again", className: "fgo", style: "margin-top:6px;padding:6px 12px", onclick: () => { d.remove(); queue.unshift(text); if (!busy) pump(); } }));
+      log.appendChild(d); d.scrollIntoView({ block: "end" }); continue;
+    }
+    add("ai", r.reply || r.error || "Sorry, could you say that again?");
+    if (r.options && r.options.length) buttons(r.options);
+    if (r.forms && r.forms.length) forms(r.forms);
+    if (r.decision === "handed_over") { const d = document.createElement("div"); d.className = "tag"; d.textContent = "Passed to the team (in a live setup they'd get an alert)"; log.appendChild(d); }
+  }
+  busy = false;
 }
 document.getElementById("f").onsubmit = e => { e.preventDefault(); const t = document.getElementById("t"); if (t.value.trim()) send(t.value.trim()); t.value = ""; };
 

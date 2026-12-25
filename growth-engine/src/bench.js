@@ -61,6 +61,9 @@ const SCENARIOS = [
     { say: "how does payment work, do you do health funds?", expect: { facts: [/fund/i, /hicaps|on the spot/i], informs: /medicare|ndis|dva|workcover/i } },
     { say: "Hi, my GP mentioned a care plan for my knee. Can I use Medicare with you?", expect: { facts: [/care plan|cdm|chronic|referral/i, /5|five/i] } },
   ] },
+  { id: "intl-student", tenant: "demo-clinic", name: "Lin", turns: [
+    { say: "I'm an international student here, worried about the cost. Will my Bupa OSHC cover physio?", expect: { facts: [/oshc|overseas student/i, /(not|n'?t) (usually |normally |always )?(cover|include)|unless .*extras/i], noInvent: /oshc (usually |normally |generally )?(covers?|includes?) physio|item (number|no\.?) \d/i } },
+  ] },
   { id: "spa-gift", tenant: "demo-spa", name: "Jess", turns: [
     { say: "omg what a week. my mum's turning 60 and I have no idea what to get her", expect: { smalltalk: true, noBookingPush: true } },
     { say: "she loves facials and gets sore shoulders", expect: { facts: [/pamper|package|facial/i, /\$\d+/] } },
