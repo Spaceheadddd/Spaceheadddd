@@ -38,7 +38,14 @@ async function complete(db, tenantId, aiCfg = {}, messages, purpose = "agent") {
   for (const name of [...new Set(chain)]) {
     const t0 = Date.now();
     try {
-      const text = await callOne(name, aiCfg, messages, name === aiCfg.provider ? process.env[aiCfg.key_env || "_none_"] : null);
+      let text;
+      for (let attempt = 0; ; attempt++) {
+        try { text = await callOne(name, aiCfg, messages, name === aiCfg.provider ? process.env[aiCfg.key_env || "_none_"] : null); break; }
+        catch (e) { // free tiers rate-limit per minute: wait and retry a few times
+          if (!/\b429\b|rate|quota exceeded|RESOURCE_EXHAUSTED/i.test(e.message) || attempt >= Number(process.env.AI_RETRIES ?? 4)) throw e;
+          await new Promise((r) => setTimeout(r, 15000 * (attempt + 1)));
+        }
+      }
       db.prepare("INSERT INTO ai_calls (tenant_id, provider, purpose, ms, ok) VALUES (?,?,?,?,1)").run(tenantId, name, purpose, Date.now() - t0);
       return { text, provider: name };
     } catch (e) {
